@@ -2,7 +2,7 @@
 
 ## Overview
 
-This repository contains enterprise-grade Java chaincodes for Hyperledger Fabric networks of Event Ticketing System. The project implements a modular architecture with proper separation of concerns, comprehensive testing, and CI/CD readiness.
+This repository contains enterprise-grade Java chaincodes for Hyperledger Fabric networks of Sri Lanka Unique Digital Identity System. The project implements a modular architecture with proper separation of concerns, comprehensive testing, and CI/CD readiness.
 
 ## Features
 
