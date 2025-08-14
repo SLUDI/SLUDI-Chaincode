@@ -1,0 +1,660 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package org.example.contract;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.security.MessageDigest;
+
+import org.example.entity.*;
+import org.hyperledger.fabric.contract.Context;
+import org.hyperledger.fabric.contract.ContractInterface;
+import org.hyperledger.fabric.contract.annotation.Contact;
+import org.hyperledger.fabric.contract.annotation.Contract;
+import org.hyperledger.fabric.contract.annotation.Default;
+import org.hyperledger.fabric.contract.annotation.Info;
+import org.hyperledger.fabric.contract.annotation.License;
+import org.hyperledger.fabric.contract.annotation.Transaction;
+import org.hyperledger.fabric.shim.ChaincodeException;
+import org.hyperledger.fabric.shim.ChaincodeStub;
+import org.hyperledger.fabric.shim.ledger.KeyValue;
+import org.hyperledger.fabric.shim.ledger.QueryResultsIterator;
+
+import com.owlike.genson.Genson;
+
+@Contract(
+        name = "sludi",
+        info = @Info(
+                title = "SLUDI Digital Identity System",
+                description = "Sri Lankan Universal Digital Identity Management System",
+                version = "1.0.0",
+                license = @License(
+                        name = "Apache 2.0 License",
+                        url = "http://www.apache.org/licenses/LICENSE-2.0.html"),
+                contact = @Contact(
+                        email = "info@sludi.gov.lk",
+                        name = "SLUDI Development Team",
+                        url = "https://sludi.gov.lk")))
+@Default
+public final class SLUDIContract implements ContractInterface {
+
+    private final Genson genson = new Genson();
+
+    private enum SLUDIErrors {
+        DID_NOT_FOUND,
+        DID_ALREADY_EXISTS,
+        CREDENTIAL_NOT_FOUND,
+        CREDENTIAL_ALREADY_EXISTS,
+        INVALID_DATA,
+        UNAUTHORIZED_ACCESS,
+        CREDENTIAL_REVOKED,
+        VERIFICATION_FAILED
+    }
+
+    /**
+     * Initialize the ledger with default government issuer DID
+     *
+     * @param ctx the transaction context
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public void InitLedger(final Context ctx) {
+        // Create Government Issuer DID
+        List<PublicKey> govPublicKeys = new ArrayList<>();
+        govPublicKeys.add(new PublicKey("did:sludi:government789#key-1",
+                "Ed25519VerificationKey2018",
+                "did:sludi:government789",
+                "H3C2AVvLMv6gmMNam3uVAjZpfkcJCwDwnZn6z3wXmqPV"));
+
+        List<String> govAuth = new ArrayList<>();
+        govAuth.add("did:sludi:government789#key-1");
+
+        List<Service> govServices = new ArrayList<>();
+        govServices.add(new Service("did:sludi:government789#credential-service",
+                "CredentialIssuerService",
+                "https://sludi.gov.lk/credentials"));
+
+        ProofData govProof = new ProofData("Ed25519Signature2018",
+                Instant.now().toString(),
+                "did:sludi:government789#key-1",
+                "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
+
+        DIDDocument govDID = new DIDDocument("did:sludi:government789",
+                "1.0",
+                Instant.now().toString(),
+                Instant.now().toString(),
+                govPublicKeys,
+                govAuth,
+                govServices,
+                "active",
+                govProof);
+
+        putDID(ctx, govDID);
+    }
+
+    /**
+     * Register a new citizen with DID creation
+     *
+     * @param ctx the transaction context
+     * @param registration the citizen registration data
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public DIDDocument RegisterCitizen(final Context ctx, final CitizenRegistration registration) {
+
+        String didId = "did:sludi:" + registration.getUserId();
+
+        if (DIDExists(ctx, didId)) {
+            String errorMessage = String.format("DID %s already exists", didId);
+            System.out.println(errorMessage);
+            throw new ChaincodeException(errorMessage, SLUDIErrors.DID_ALREADY_EXISTS.toString());
+        }
+
+        // Validate NIC format (basic validation)
+        if (registration.getNic() == null || registration.getNic().length() != 12) {
+            throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
+        }
+
+        // Create public key
+        List<PublicKey> publicKeys = new ArrayList<>();
+        publicKeys.add(new PublicKey(didId + "#key-1",
+                "Ed25519VerificationKey2018",
+                didId,
+                registration.getPublicKeyBase58()));
+
+        // Create authentication
+        List<String> authentication = new ArrayList<>();
+        authentication.add(didId + "#key-1");
+
+        // Create services
+        List<Service> services = new ArrayList<>();
+        services.add(new Service(didId + "#credential-repository",
+                "CredentialRepositoryService",
+                "https://sludi.gov.lk/credentials"));
+
+        // Create proof
+        ProofData proof = new ProofData("Ed25519Signature2018",
+                Instant.now().toString(),
+                "did:sludi:government789#key-1",
+                generateSignature(didId + registration.getFullName() + registration.getNic()));
+
+        DIDDocument didDoc = new DIDDocument(didId,
+                "1.0",
+                Instant.now().toString(),
+                Instant.now().toString(),
+                publicKeys,
+                authentication,
+                services,
+                "active",
+                proof);
+
+        return putDID(ctx, didDoc);
+    }
+
+    /**
+     * Issue a verifiable credential to a citizen
+     *
+     * @param ctx the transaction context
+     * @param credentialId unique credential identifier
+     * @param subjectDID DID of the credential subject
+     * @param credentialType type of credential (NIC, Passport, etc.)
+     * @param fullName citizen's full name
+     * @param nic National Identity Card number
+     * @param dateOfBirth date of birth
+     * @param citizenship citizenship status
+     * @param fingerprintHash hash of fingerprint biometric
+     * @param faceImageHash hash of face image biometric
+     * @param street address street
+     * @param city address city
+     * @param province address province
+     * @param postalCode address postal code
+     * @return the issued verifiable credential
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public VerifiableCredential IssueCredential(final Context ctx, final String credentialId,
+                                                final String subjectDID, final String credentialType,
+                                                final String fullName, final String nic,
+                                                final String dateOfBirth, final String citizenship,
+                                                final String fingerprintHash, final String faceImageHash,
+                                                final String street, final String city,
+                                                final String province, final String postalCode) {
+
+        if (CredentialExists(ctx, credentialId)) {
+            String errorMessage = String.format("Credential %s already exists", credentialId);
+            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_ALREADY_EXISTS.toString());
+        }
+
+        // Verify that the subject DID exist
+        if (!DIDExists(ctx, subjectDID)) {
+            throw new ChaincodeException("Subject DID does not exist", SLUDIErrors.DID_NOT_FOUND.toString());
+        }
+
+        // Create context
+        List<String> context = new ArrayList<>();
+        context.add("https://www.w3.org/2018/credentials/v1");
+        context.add("https://sludi.gov.lk/contexts/identity/v1");
+
+        // Create type
+        List<String> type = new ArrayList<>();
+        type.add("VerifiableCredential");
+        type.add("IdentityCredential");
+
+        // Create biometric hashes
+        BiometricHashes bioHashes = new BiometricHashes(fingerprintHash, faceImageHash);
+
+        // Create address
+        Address address = new Address(street, city, province, postalCode);
+
+        // Create credential subject
+        CredentialSubject subject = new CredentialSubject();
+        subject.setId(subjectDID);
+        subject.setType("SriLankanCitizen");
+        subject.setNic(nic);
+        subject.setFullName(fullName);
+        subject.setDateOfBirth(dateOfBirth);
+        subject.setCitizenship(citizenship);
+        subject.setBiometricHashes(bioHashes);
+        subject.setAddress(address);
+
+        // Create proof
+        ProofData proof = new ProofData("Ed25519Signature2018",
+                Instant.now().toString(),
+                "did:sludi:government789#key-1",
+                generateSignature(credentialId + subjectDID + nic));
+
+        // Create credential
+        VerifiableCredential credential = new VerifiableCredential(context,
+                credentialId,
+                type,
+                "did:sludi:government789",
+                Instant.now().toString(),
+                Instant.now().plusSeconds(315360000).toString(), // 10 years
+                subject,
+                "active",
+                proof);
+
+        return putCredential(ctx, credential);
+    }
+
+    /**
+     * Verify a citizen's identity using their DID and biometric hashes
+     *
+     * @param ctx the transaction context
+     * @param userDID the DID to verify
+     * @param verifierDID the DID of the entity performing verification
+     * @param authType type of authentication
+     * @param providedFingerprintHash provided fingerprint hash for verification
+     * @param providedFaceImageHash provided face image hash for verification
+     * @return authentication result
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String VerifyCitizen(final Context ctx, final String userDID, final String verifierDID,
+                                final String authType, final String providedFingerprintHash,
+                                final String providedFaceImageHash) {
+
+        // Check if DID exist
+        if (!DIDExists(ctx, userDID)) {
+            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not found");
+            throw new ChaincodeException("DID not found", SLUDIErrors.DID_NOT_FOUND.toString());
+        }
+
+        // Get DID document
+        DIDDocument didDoc = ReadDID(ctx, userDID);
+        if (!"active".equals(didDoc.getStatus())) {
+            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not active");
+            throw new ChaincodeException("DID not active", SLUDIErrors.VERIFICATION_FAILED.toString());
+        }
+
+        // Find and verify credentials
+        List<VerifiableCredential> userCredentials = GetCredentialsByDID(ctx, userDID);
+        boolean verified = false;
+
+        for (VerifiableCredential credential : userCredentials) {
+            if ("active".equals(credential.getStatus())) {
+                BiometricHashes storedHashes = credential.getCredentialSubject().getBiometricHashes();
+
+                if (storedHashes.getFingerprintHash().equals(providedFingerprintHash) &&
+                        storedHashes.getFaceImageHash().equals(providedFaceImageHash)) {
+                    verified = true;
+                    break;
+                }
+            }
+        }
+
+        String result = verified ? "success" : "failed";
+        String reason = verified ? "Biometric verification successful" : "Biometric verification failed";
+
+        logAuthentication(ctx, userDID, verifierDID, authType, result, reason);
+
+        return result;
+    }
+
+    /**
+     * Read a DID document from the ledger
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier
+     * @return the DID document
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public DIDDocument ReadDID(final Context ctx, final String didId) {
+        String didJSON = ctx.getStub().getStringState("DID_" + didId);
+
+        if (didJSON == null || didJSON.isEmpty()) {
+            String errorMessage = String.format("DID %s does not exist", didId);
+            throw new ChaincodeException(errorMessage, SLUDIErrors.DID_NOT_FOUND.toString());
+        }
+
+        return genson.deserialize(didJSON, DIDDocument.class);
+    }
+
+    /**
+     * Read a verifiable credential from the ledger
+     *
+     * @param ctx the transaction context
+     * @param credentialId the credential identifier
+     * @return the verifiable credential
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public VerifiableCredential ReadCredential(final Context ctx, final String credentialId) {
+        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
+
+        if (credentialJSON == null || credentialJSON.isEmpty()) {
+            String errorMessage = String.format("Credential %s does not exist", credentialId);
+            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_NOT_FOUND.toString());
+        }
+
+        return genson.deserialize(credentialJSON, VerifiableCredential.class);
+    }
+
+    /**
+     * Get all credentials for a specific DID
+     *
+     * @param ctx the transaction context
+     * @param subjectDID the DID of the credential subject
+     * @return list of credentials
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public List<VerifiableCredential> GetCredentialsByDID(final Context ctx, final String subjectDID) {
+        ChaincodeStub stub = ctx.getStub();
+        List<VerifiableCredential> credentials = new ArrayList<>();
+
+        QueryResultsIterator<KeyValue> results = stub.getStateByRange("CREDENTIAL_", "CREDENTIAL_~");
+
+        for (KeyValue result : results) {
+            VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+            if (credential.getCredentialSubject().getId().equals(subjectDID)) {
+                credentials.add(credential);
+            }
+        }
+
+        return credentials;
+    }
+
+    /**
+     * Revoke a verifiable credential
+     *
+     * @param ctx the transaction context
+     * @param credentialId the credential identifier
+     * @param reason reason for revocation
+     * @return success message
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RevokeCredential(final Context ctx, final String credentialId, final String reason) {
+        VerifiableCredential credential = ReadCredential(ctx, credentialId);
+
+        if ("revoked".equals(credential.getStatus())) {
+            throw new ChaincodeException("Credential already revoked", SLUDIErrors.CREDENTIAL_REVOKED.toString());
+        }
+
+        credential.setStatus("revoked");
+        putCredential(ctx, credential);
+
+        return "Credential revoked successfully";
+    }
+
+    /**
+     * Check if DID exist
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier
+     * @return boolean indicating existence
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public boolean DIDExists(final Context ctx, final String didId) {
+        String didJSON = ctx.getStub().getStringState("DID_" + didId);
+        return (didJSON != null && !didJSON.isEmpty());
+    }
+
+    /**
+     * Check if credential exists
+     *
+     * @param ctx the transaction context
+     * @param credentialId the credential identifier
+     * @return boolean indicating existence
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public boolean CredentialExists(final Context ctx, final String credentialId) {
+        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
+        return (credentialJSON != null && !credentialJSON.isEmpty());
+    }
+
+    /**
+     * Deactivate a DID document
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier
+     * @return success message
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String DeactivateDID(final Context ctx, final String didId) {
+        DIDDocument didDoc = ReadDID(ctx, didId);
+
+        if ("deactivated".equals(didDoc.getStatus())) {
+            throw new ChaincodeException("DID already deactivated", SLUDIErrors.DID_NOT_FOUND.toString());
+        }
+
+        didDoc.setStatus("deactivated");
+        didDoc.setUpdated(Instant.now().toString());
+
+        putDID(ctx, didDoc);
+
+        return "DID deactivated successfully";
+    }
+
+    /**
+     * Update DID document (for key rotation, service updates, etc.)
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier
+     * @param newPublicKeyBase58 new public key
+     * @param serviceEndpoint new service endpoint
+     * @return updated DID document
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public DIDDocument UpdateDID(final Context ctx, final String didId, final String newPublicKeyBase58,
+                                 final String serviceEndpoint) {
+        DIDDocument didDoc = ReadDID(ctx, didId);
+
+        if (!"active".equals(didDoc.getStatus())) {
+            throw new ChaincodeException("Cannot update inactive DID", SLUDIErrors.UNAUTHORIZED_ACCESS.toString());
+        }
+
+        // Update public key if provided
+        if (newPublicKeyBase58 != null && !newPublicKeyBase58.isEmpty()) {
+            List<PublicKey> publicKeys = didDoc.getPublicKey();
+            if (!publicKeys.isEmpty()) {
+                publicKeys.get(0).setPublicKeyBase58(newPublicKeyBase58);
+            }
+        }
+
+        // Update service endpoint if provided
+        if (serviceEndpoint != null && !serviceEndpoint.isEmpty()) {
+            List<Service> services = didDoc.getService();
+            if (!services.isEmpty()) {
+                services.get(0).setServiceEndpoint(serviceEndpoint);
+            }
+        }
+
+        didDoc.setUpdated(Instant.now().toString());
+        didDoc.setVersion(incrementVersion(didDoc.getVersion()));
+
+        return putDID(ctx, didDoc);
+    }
+
+    /**
+     * Get all DIDs from the ledger
+     *
+     * @param ctx the transaction context
+     * @return JSON string of all DIDs
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetAllDIDs(final Context ctx) {
+        ChaincodeStub stub = ctx.getStub();
+        List<DIDDocument> allDIDs = new ArrayList<>();
+
+        QueryResultsIterator<KeyValue> results = stub.getStateByRange("DID_", "DID_~");
+
+        for (KeyValue result : results) {
+            DIDDocument didDoc = genson.deserialize(result.getStringValue(), DIDDocument.class);
+            allDIDs.add(didDoc);
+        }
+
+        return genson.serialize(allDIDs);
+    }
+
+    /**
+     * Get all credentials from the ledger
+     *
+     * @param ctx the transaction context
+     * @return JSON string of all credentials
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetAllCredentials(final Context ctx) {
+        ChaincodeStub stub = ctx.getStub();
+        List<VerifiableCredential> allCredentials = new ArrayList<>();
+
+        QueryResultsIterator<KeyValue> results = stub.getStateByRange("CREDENTIAL_", "CREDENTIAL_~");
+
+        for (KeyValue result : results) {
+            VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+            allCredentials.add(credential);
+        }
+
+        return genson.serialize(allCredentials);
+    }
+
+    /**
+     * Get system statistics
+     *
+     * @param ctx the transaction context
+     * @return system statistics
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetSystemStats(final Context ctx) {
+        ChaincodeStub stub = ctx.getStub();
+
+        int totalDIDs = 0;
+        int activeDIDs = 0;
+        int totalCredentials = 0;
+        int activeCredentials = 0;
+        int revokedCredentials = 0;
+
+        // Count DIDs
+        QueryResultsIterator<KeyValue> didResults = stub.getStateByRange("DID_", "DID_~");
+        for (KeyValue result : didResults) {
+            totalDIDs++;
+            DIDDocument didDoc = genson.deserialize(result.getStringValue(), DIDDocument.class);
+            if ("active".equals(didDoc.getStatus())) {
+                activeDIDs++;
+            }
+        }
+
+        // Count Credentials
+        QueryResultsIterator<KeyValue> credResults = stub.getStateByRange("CREDENTIAL_", "CREDENTIAL_~");
+        for (KeyValue result : credResults) {
+            totalCredentials++;
+            VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+            if ("active".equals(credential.getStatus())) {
+                activeCredentials++;
+            } else if ("revoked".equals(credential.getStatus())) {
+                revokedCredentials++;
+            }
+        }
+
+        SystemStats stats = new SystemStats(totalDIDs, activeDIDs, totalCredentials,
+                activeCredentials, revokedCredentials,
+                Instant.now().toString());
+
+        return genson.serialize(stats);
+    }
+
+    /**
+     * Query authentication logs by user DID
+     *
+     * @param ctx the transaction context
+     * @param userDID the user's DID
+     * @return list of authentication logs
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetAuthenticationLogs(final Context ctx, final String userDID) {
+        ChaincodeStub stub = ctx.getStub();
+        List<AuthenticationLog> logs = new ArrayList<>();
+
+        QueryResultsIterator<KeyValue> results = stub.getStateByRange("AUTH_LOG_", "AUTH_LOG_~");
+
+        for (KeyValue result : results) {
+            AuthenticationLog log = genson.deserialize(result.getStringValue(), AuthenticationLog.class);
+            if (log.getUserDID().equals(userDID)) {
+                logs.add(log);
+            }
+        }
+
+        return genson.serialize(logs);
+    }
+
+    /**
+     * Store DID document on the ledger
+     */
+    private DIDDocument putDID(final Context ctx, final DIDDocument didDoc) {
+        String sortedJson = genson.serialize(didDoc);
+        ctx.getStub().putStringState("DID_" + didDoc.getId(), sortedJson);
+        return didDoc;
+    }
+
+    /**
+     * Store verifiable credential on the ledger
+     */
+    private VerifiableCredential putCredential(final Context ctx, final VerifiableCredential credential) {
+        String sortedJson = genson.serialize(credential);
+        ctx.getStub().putStringState("CREDENTIAL_" + credential.getId(), sortedJson);
+        return credential;
+    }
+
+    /**
+     * Log authentication attempt
+     */
+    private void logAuthentication(final Context ctx, final String userDID, final String verifierDID,
+                                   final String authType, final String result, final String reason) {
+        String logId = "auth_log_" + System.currentTimeMillis() + "_" + userDID.hashCode();
+
+        AuthenticationLog log = new AuthenticationLog();
+        log.setId(logId);
+        log.setTimestamp(Instant.now().toString());
+        log.setUserDID(userDID);
+        log.setVerifierDID(verifierDID);
+        log.setAuthType(authType);
+        log.setResult(result);
+        log.setChallengeHash(generateHash(userDID + verifierDID + System.currentTimeMillis()));
+        log.setResponseSignature(generateSignature(result + reason));
+
+        String logJson = genson.serialize(log);
+        ctx.getStub().putStringState("AUTH_LOG_" + logId, logJson);
+    }
+
+    /**
+     * Generate a simple signature (for demo purposes - in production use proper cryptographic signing)
+     */
+    private String generateSignature(final String data) {
+        return "sig_" + generateHash(data);
+    }
+
+    /**
+     * Generate SHA-256 hash
+     */
+    private String generateHash(final String data) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(data.getBytes("UTF-8"));
+            StringBuilder hexString = new StringBuilder();
+
+            for (byte b : hash) {
+                String hex = Integer.toHexString(0xff & b);
+                if (hex.length() == 1) {
+                    hexString.append('0');
+                }
+                hexString.append(hex);
+            }
+
+            return hexString.toString();
+        } catch (Exception e) {
+            throw new ChaincodeException("Error generating hash", SLUDIErrors.INVALID_DATA.toString());
+        }
+    }
+
+    /**
+     * Increment version number
+     */
+    private String incrementVersion(final String currentVersion) {
+        try {
+            String[] parts = currentVersion.split("\\.");
+            int major = Integer.parseInt(parts[0]);
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+
+            minor++;
+            return major + "." + minor;
+        } catch (Exception e) {
+            return "1.0";
+        }
+    }
+}

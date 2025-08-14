@@ -1,0 +1,55 @@
+package org.example.entity;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.Setter;
+import org.hyperledger.fabric.contract.annotation.DataType;
+import org.hyperledger.fabric.contract.annotation.Property;
+
+import java.util.List;
+
+@Getter
+@DataType()
+@AllArgsConstructor
+public final class DIDDocument {
+
+    @Property
+    @Setter
+    private String id;
+
+    @Property
+    @Setter
+    private String version;
+
+    @Property
+    @Setter
+    private String created;
+
+    @Property
+    @Setter
+    private String updated;
+
+    @Property
+    @Setter
+    private List<PublicKey> publicKey;
+
+    @Property
+    @Setter
+    private List<String> authentication;
+
+    @Property
+    @Setter
+    private List<Service> service;
+
+    @Property
+    @Setter
+    private String status;
+
+    @Property
+    @Setter
+    private ProofData proof;
+
+    public DIDDocument() {
+        // Default constructor
+    }
+}
