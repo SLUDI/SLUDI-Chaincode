@@ -75,15 +75,17 @@ public final class SLUDIContract implements ContractInterface {
                 "CredentialIssuerService",
                 "https://sludi.gov.lk/credentials"));
 
+        String now = Instant.now().toString();
+
         ProofData govProof = new ProofData("Ed25519Signature2018",
-                Instant.now().toString(),
+                now,
                 "did:sludi:government789#key-1",
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
                 "1.0",
-                Instant.now().toString(),
-                Instant.now().toString(),
+                now,
+                now,
                 govPublicKeys,
                 govAuth,
                 govServices,
