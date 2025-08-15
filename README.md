@@ -50,17 +50,17 @@ scripts/deploy.sh
 ### 📝 Usage
 ```bash
 # Full network reset + deploy chaincode version 1.0
-./deploy.sh full 1.0
+./deploy.sh start 1.0
 
 # Only re-deploy updated chaincode as version 1.1 (no network restart)
-./deploy.sh cc-only 1.1
+./deploy.sh update 1.1
 ```
 ### ⚙️ Script Configuration
 
 You can configure the chaincode parameters at the top of deploy.sh:
 ```bash
-CHAINCODE_NAME=SLUDI-Chaincode
+CHAINCODE_NAME=sludi-chaincode
 CHAINCODE_PATH=../SLUDI-Chaincode/
 CHAINCODE_LANG=java
-CHANNEL_NAME=mychannel
+CHANNEL_NAME=sludi-channel
 ```

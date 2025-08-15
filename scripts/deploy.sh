@@ -2,8 +2,8 @@
 
 # =======================
 # Usage:
-#   ./deploy.sh full        => Restart network & deploy chaincode
-#   ./deploy.sh cc-only     => Only redeploy chaincode with new version
+#   ./deploy.sh start        => Restart network & deploy chaincode
+#   ./deploy.sh update       => Only redeploy chaincode with new version
 # =======================
 
 # === Configuration ===
@@ -15,7 +15,7 @@ CHANNEL_NAME=sludi-channel
 
 MODE=$1
 
-if [ "$MODE" == "full" ]; then
+if [ "$MODE" == "start" ]; then
   echo "🔁 Shutting down existing network..."
   ../../../../test-network/network.sh down
 
@@ -23,20 +23,22 @@ if [ "$MODE" == "full" ]; then
   ../../../../test-network/network.sh up createChannel -c $CHANNEL_NAME -ca
 fi
 
-echo "📦 Deploying chaincode '$CHAINCODE_NAME' version $CHAINCODE_VERSION..."
-../../../../test-network/network.sh deployCC \
-  -ccn $CHAINCODE_NAME \
-  -ccp $CHAINCODE_PATH \
-  -ccl $CHAINCODE_LANG \
-  -ccv $CHAINCODE_VERSION \
-  -c $CHANNEL_NAME
+if [ "$MODE" == "update" ] || [ "$MODE" == "start" ]; then
+  echo "📦 Deploying chaincode '$CHAINCODE_NAME' version $CHAINCODE_VERSION..."
+  ../../../../test-network/network.sh deployCC \
+    -ccn $CHAINCODE_NAME \
+    -ccp $CHAINCODE_PATH \
+    -ccl $CHAINCODE_LANG \
+    -ccv $CHAINCODE_VERSION \
+    -c $CHANNEL_NAME
 
-echo "✅ Chaincode '$CHAINCODE_NAME' version $CHAINCODE_VERSION deployed successfully."
+  echo "✅ Chaincode '$CHAINCODE_NAME' version $CHAINCODE_VERSION deployed successfully."
 
-# === Run Docker monitor check after success message ===
-echo "🔍 Running Fabric containers health check..."
-../../../../test-network/monitordocker.sh fabric_test
-if [ $? -ne 0 ]; then
-  echo "❌ Error: Fabric test failed. Check docker logs for details."
-  exit 1
+  # === Run Docker monitor check after success message ===
+  echo "🔍 Running Fabric containers health check..."
+  ../../../../test-network/monitordocker.sh fabric_test
+  if [ $? -ne 0 ]; then
+    echo "❌ Error: Fabric test failed. Check docker logs for details."
+    exit 1
+  fi
 fi

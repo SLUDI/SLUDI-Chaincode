@@ -60,6 +60,9 @@ public final class SLUDIContract implements ContractInterface {
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public void InitLedger(final Context ctx) {
+        // Use a fixed timestamp instead of Instant.now()
+        String timestamp = "2025-01-01T00:00:00.000Z";
+
         // Create Government Issuer DID
         List<PublicKey> govPublicKeys = new ArrayList<>();
         govPublicKeys.add(new PublicKey("did:sludi:government789#key-1",
@@ -75,17 +78,15 @@ public final class SLUDIContract implements ContractInterface {
                 "CredentialIssuerService",
                 "https://sludi.gov.lk/credentials"));
 
-        String now = Instant.now().toString();
-
         ProofData govProof = new ProofData("Ed25519Signature2018",
-                now,
+                timestamp,
                 "did:sludi:government789#key-1",
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
                 "1.0",
-                now,
-                now,
+                timestamp,  // Use fixed timestamp
+                timestamp,  // Use fixed timestamp
                 govPublicKeys,
                 govAuth,
                 govServices,
