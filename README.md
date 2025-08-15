@@ -59,8 +59,8 @@ scripts/deploy.sh
 
 You can configure the chaincode parameters at the top of deploy.sh:
 ```bash
-CHAINCODE_NAME=SLUDI-Chaincode
+CHAINCODE_NAME=sludi-chaincode
 CHAINCODE_PATH=../SLUDI-Chaincode/
 CHAINCODE_LANG=java
-CHANNEL_NAME=mychannel
+CHANNEL_NAME=sludi-channel
 ```
