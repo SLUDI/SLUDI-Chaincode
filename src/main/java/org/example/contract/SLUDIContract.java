@@ -3,8 +3,10 @@
  */
 package org.example.contract;
 
-import java.sql.Timestamp;
+import com.google.protobuf.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.security.MessageDigest;
@@ -55,6 +57,11 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
+     * Initial DID version
+     */
+    String initialDIDVersion = "1.0";
+
+    /**
      * Initialize the ledger with default government issuer DID
      *
      * @param ctx the transaction context
@@ -85,14 +92,16 @@ public final class SLUDIContract implements ContractInterface {
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
-                "1.0",
+                initialDIDVersion,
                 timestamp,  // Use fixed timestamp
                 timestamp,  // Use fixed timestamp
                 govPublicKeys,
                 govAuth,
                 govServices,
                 "active",
-                govProof);
+                govProof,
+                "tx1234567890",  // Example transaction ID
+                1L);  // Example block number
 
         putDID(ctx, govDID);
     }
@@ -106,11 +115,14 @@ public final class SLUDIContract implements ContractInterface {
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public DIDDocument RegisterCitizen(final Context ctx, final CitizenRegistration registration) {
 
-        Timestamp txTime = Timestamp.from(ctx.getStub().getTxTimestamp());
-        Instant instant = Instant.ofEpochSecond(txTime.getSeconds(), txTime.getNanos());
-        String isoTime = instant.toString();
+        // Get current time in ISO 8601 format
+        String nowTime = getNowTime(ctx);
 
-        String didId = "did:sludi:" + registration.getUserId();
+        // Get transaction ID and block number
+        String txId = ctx.getStub().getTxId();
+        long blockNumber = getBlockHeight(ctx.getStub());
+
+        String didId = "did:sludi:" + registration.getNic();
 
         if (DIDExists(ctx, didId)) {
             String errorMessage = String.format("DID %s already exists", didId);
@@ -142,19 +154,21 @@ public final class SLUDIContract implements ContractInterface {
 
         // Create proof
         ProofData proof = new ProofData("Ed25519Signature2018",
-                isoTime,
+                nowTime,
                 "did:sludi:government789#key-1",
                 generateSignature(didId + registration.getFullName() + registration.getNic()));
 
         DIDDocument didDoc = new DIDDocument(didId,
-                "1.0",
-                isoTime,
-                isoTime,
+                initialDIDVersion,
+                nowTime,
+                nowTime,
                 publicKeys,
                 authentication,
                 services,
                 "active",
-                proof);
+                proof,
+                txId,
+                blockNumber);
 
         return putDID(ctx, didDoc);
     }
@@ -230,16 +244,28 @@ public final class SLUDIContract implements ContractInterface {
                 "did:sludi:government789#key-1",
                 generateSignature(credentialId + subjectDID + nic));
 
+        // Get current time in ISO 8601 format
+        String nowTime = getNowTime(ctx);
+
+        // Get transaction ID and block number
+        String txId = ctx.getStub().getTxId();
+        long blockNumber = getBlockHeight(ctx.getStub());
+
+        String expirationDate = LocalDateTime.now().plusYears(25).toString(); // 25 years validity
         // Create credential
         VerifiableCredential credential = new VerifiableCredential(context,
                 credentialId,
                 type,
                 "did:sludi:government789",
-                Instant.now().toString(),
-                Instant.now().plusSeconds(315360000).toString(), // 10 years
+                nowTime,
+                expirationDate,
                 subject,
                 "active",
-                proof);
+                proof,
+                nowTime,
+                nowTime,
+                txId,
+                blockNumber);
 
         return putCredential(ctx, credential);
     }
@@ -368,17 +394,31 @@ public final class SLUDIContract implements ContractInterface {
      * @return success message
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public String RevokeCredential(final Context ctx, final String credentialId, final String reason) {
+    public VerifiableCredential RevokeCredential(final Context ctx, final String credentialId, final String reason) {
         VerifiableCredential credential = ReadCredential(ctx, credentialId);
+
+        if (credential == null) {
+            throw new ChaincodeException("Credential not found");
+        }
 
         if ("revoked".equals(credential.getStatus())) {
             throw new ChaincodeException("Credential already revoked", SLUDIErrors.CREDENTIAL_REVOKED.toString());
         }
 
-        credential.setStatus("revoked");
-        putCredential(ctx, credential);
+        // Get current time in ISO 8601 format
+        String nowTime = getNowTime(ctx);
 
-        return "Credential revoked successfully";
+        // Get transaction ID and block number
+        String txId = ctx.getStub().getTxId();
+        long blockNumber = getBlockHeight(ctx.getStub());
+
+        credential.setStatus("revoked");
+        credential.setRevokedBy(ctx.getClientIdentity().getId());
+        credential.setRevocationReason(reason);
+        credential.setRevokedAt(nowTime);
+        credential.setRevocationTxId(txId);
+        credential.setRevocationBlockNumber(blockNumber);
+        return putCredential(ctx, credential);
     }
 
     /**
@@ -465,7 +505,7 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         didDoc.setDidUpdated(Instant.now().toString());
-        didDoc.setVersion(incrementVersion(didDoc.getVersion()));
+        didDoc.setDidVersion(incrementVersion(didDoc.getDidVersion()));
 
         return putDID(ctx, didDoc);
     }
@@ -664,5 +704,34 @@ public final class SLUDIContract implements ContractInterface {
         } catch (Exception e) {
             return "1.0";
         }
+    }
+
+    private String getNowTime(final Context ctx) {
+        Instant currentTime = ctx.getStub().getTxTimestamp();
+        Timestamp txTimestamp = Timestamp.newBuilder()
+                .setSeconds(currentTime.getEpochSecond())
+                .setNanos(currentTime.getNano())
+                .build();
+        String nowTime = LocalDateTime.ofInstant(Instant.ofEpochSecond(txTimestamp.getSeconds(), txTimestamp.getNanos()),
+                ZoneId.of("UTC")).toString();
+
+        return nowTime;
+    }
+
+    /**
+     * Get the current block height
+     *
+     * @param stub the chaincode stub
+     * @return the current block height
+     */
+    private long getBlockHeight(ChaincodeStub stub) {
+        String blockHeightStr = stub.getStringState("\u0000BLOCK_HEIGHT\u0000");
+        if (blockHeightStr == null || blockHeightStr.isEmpty()) {
+            // Initialize the block height if it doesn't exist
+            long initialHeight = 0L;
+            stub.putStringState("\u0000BLOCK_HEIGHT\u0000", String.valueOf(initialHeight));
+            return initialHeight;
+        }
+        return Long.parseLong(blockHeightStr);
     }
 }
