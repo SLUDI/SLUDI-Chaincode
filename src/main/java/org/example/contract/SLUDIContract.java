@@ -3,6 +3,7 @@
  */
 package org.example.contract;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +61,9 @@ public final class SLUDIContract implements ContractInterface {
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public void InitLedger(final Context ctx) {
+        // Use a fixed timestamp instead of Instant.now()
+        String timestamp = "2025-01-01T00:00:00.000Z";
+
         // Create Government Issuer DID
         List<PublicKey> govPublicKeys = new ArrayList<>();
         govPublicKeys.add(new PublicKey("did:sludi:government789#key-1",
@@ -75,17 +79,15 @@ public final class SLUDIContract implements ContractInterface {
                 "CredentialIssuerService",
                 "https://sludi.gov.lk/credentials"));
 
-        String now = Instant.now().toString();
-
         ProofData govProof = new ProofData("Ed25519Signature2018",
-                now,
+                timestamp,
                 "did:sludi:government789#key-1",
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
                 "1.0",
-                now,
-                now,
+                timestamp,  // Use fixed timestamp
+                timestamp,  // Use fixed timestamp
                 govPublicKeys,
                 govAuth,
                 govServices,
@@ -103,6 +105,10 @@ public final class SLUDIContract implements ContractInterface {
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public DIDDocument RegisterCitizen(final Context ctx, final CitizenRegistration registration) {
+
+        Timestamp txTime = Timestamp.from(ctx.getStub().getTxTimestamp());
+        Instant instant = Instant.ofEpochSecond(txTime.getSeconds(), txTime.getNanos());
+        String isoTime = instant.toString();
 
         String didId = "did:sludi:" + registration.getUserId();
 
@@ -136,14 +142,14 @@ public final class SLUDIContract implements ContractInterface {
 
         // Create proof
         ProofData proof = new ProofData("Ed25519Signature2018",
-                Instant.now().toString(),
+                isoTime,
                 "did:sludi:government789#key-1",
                 generateSignature(didId + registration.getFullName() + registration.getNic()));
 
         DIDDocument didDoc = new DIDDocument(didId,
                 "1.0",
-                Instant.now().toString(),
-                Instant.now().toString(),
+                isoTime,
+                isoTime,
                 publicKeys,
                 authentication,
                 services,
@@ -417,7 +423,7 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         didDoc.setStatus("deactivated");
-        didDoc.setUpdated(Instant.now().toString());
+        didDoc.setDidUpdated(Instant.now().toString());
 
         putDID(ctx, didDoc);
 
@@ -458,7 +464,7 @@ public final class SLUDIContract implements ContractInterface {
             }
         }
 
-        didDoc.setUpdated(Instant.now().toString());
+        didDoc.setDidUpdated(Instant.now().toString());
         didDoc.setVersion(incrementVersion(didDoc.getVersion()));
 
         return putDID(ctx, didDoc);

@@ -23,11 +23,11 @@ public final class DIDDocument {
 
     @Property
     @Setter
-    private String created;
+    private String didCreated;
 
     @Property
     @Setter
-    private String updated;
+    private String didUpdated;
 
     @Property
     @Setter

@@ -13,7 +13,7 @@ public final class ProofData {
 
     @Property
     @Setter
-    private String type;
+    private String proofType;
 
     @Property
     @Setter
