@@ -9,7 +9,7 @@ import org.hyperledger.fabric.contract.annotation.Property;
 @Getter
 @DataType()
 @AllArgsConstructor
-public final class Service {
+public final class Services {
 
     @Property
     @Setter
@@ -23,7 +23,7 @@ public final class Service {
     @Setter
     private String serviceEndpoint;
 
-    public Service() {
+    public Services() {
         // Default constructor
     }
 }

@@ -17,10 +17,6 @@ public final class CredentialSubject {
 
     @Property
     @Setter
-    private String type;
-
-    @Property
-    @Setter
     private String nic;
 
     @Property
@@ -34,6 +30,14 @@ public final class CredentialSubject {
     @Property
     @Setter
     private String citizenship;
+
+    @Property
+    @Setter
+    private String gender;
+
+    @Property
+    @Setter
+    private String nationality;
 
     @Property
     @Setter

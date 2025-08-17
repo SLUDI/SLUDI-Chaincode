@@ -7,6 +7,9 @@ import com.google.protobuf.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.security.MessageDigest;
@@ -53,7 +56,13 @@ public final class SLUDIContract implements ContractInterface {
         INVALID_DATA,
         UNAUTHORIZED_ACCESS,
         CREDENTIAL_REVOKED,
-        VERIFICATION_FAILED
+        VERIFICATION_FAILED,
+        INVALID_INPUT,
+        DESERIALIZATION_ERROR,
+        INVALID_CREDENTIAL_STATUS,
+        CREDENTIAL_EXPIRED,
+        INVALID_DATE_FORMAT,
+        INVALID_CREDENTIAL_DATA
     }
 
     /**
@@ -81,8 +90,8 @@ public final class SLUDIContract implements ContractInterface {
         List<String> govAuth = new ArrayList<>();
         govAuth.add("did:sludi:government789#key-1");
 
-        List<Service> govServices = new ArrayList<>();
-        govServices.add(new Service("did:sludi:government789#credential-service",
+        List<Services> govServices = new ArrayList<>();
+        govServices.add(new Services("did:sludi:government789#credential-service",
                 "CredentialIssuerService",
                 "https://sludi.gov.lk/credentials"));
 
@@ -147,8 +156,8 @@ public final class SLUDIContract implements ContractInterface {
         authentication.add(didId + "#key-1");
 
         // Create services
-        List<Service> services = new ArrayList<>();
-        services.add(new Service(didId + "#credential-repository",
+        List<Services> services = new ArrayList<>();
+        services.add(new Services(didId + "#credential-repository",
                 "CredentialRepositoryService",
                 "https://sludi.gov.lk/credentials"));
 
@@ -198,7 +207,7 @@ public final class SLUDIContract implements ContractInterface {
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public VerifiableCredential IssueCredentialNationalID(final Context ctx, final String subjectDID, final String credentialType,
                                                 final String fullName, final String nic,
-                                                final String dateOfBirth, final String citizenship,
+                                                final String dateOfBirth, final String citizenship, final String gender, final String nationality,
                                                 final String fingerprintHash, final String faceImageHash,
                                                 final String street, final String city,
                                                 final String state, final String postalCode, final String country,
@@ -226,17 +235,18 @@ public final class SLUDIContract implements ContractInterface {
         BiometricHashes bioHashes = new BiometricHashes(fingerprintHash, faceImageHash);
 
         // Create address
-        Address address = new Address(street, city, state, postalCode, country,
-                                      district, divisionalSecretariat, gramaNiladhariDivision);
+        Address address = new Address(street, city, district, postalCode, divisionalSecretariat,
+                gramaNiladhariDivision, state, country);
 
         // Create credential subject
         CredentialSubject subject = new CredentialSubject();
         subject.setId(subjectDID);
-        subject.setType("SriLankanCitizen");
         subject.setNic(nic);
         subject.setFullName(fullName);
         subject.setDateOfBirth(dateOfBirth);
         subject.setCitizenship(citizenship);
+        subject.setGender(gender);
+        subject.setNationality(nationality);
         subject.setBiometricHashes(bioHashes);
         subject.setAddress(address);
 
@@ -348,6 +358,75 @@ public final class SLUDIContract implements ContractInterface {
 
     /**
      * Read a verifiable credential from the ledger
+     * * @param ctx the transaction context
+     * @param credentialId the credential identifier
+     * @param subjectDID the DID of the credential subject
+     */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public VerifiableCredential ReadCredentialWithDID(final Context ctx, final String credentialId, final String subjectDID) {
+        // Input validation
+        if (credentialId == null || credentialId.trim().isEmpty()) {
+            throw new ChaincodeException("Credential ID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
+        }
+        if (subjectDID == null || subjectDID.trim().isEmpty()) {
+            throw new ChaincodeException("Subject DID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
+        }
+
+        // Read credential from state
+        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
+        if (credentialJSON == null || credentialJSON.isEmpty()) {
+            String errorMessage = String.format("Credential %s does not exist", credentialId);
+            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_NOT_FOUND.toString());
+        }
+
+        // Deserialize and validate credential
+        VerifiableCredential credential;
+        try {
+            credential = genson.deserialize(credentialJSON, VerifiableCredential.class);
+        } catch (Exception e) {
+            throw new ChaincodeException("Failed to deserialize credential", SLUDIErrors.DESERIALIZATION_ERROR.toString());
+        }
+
+        // Validate subject DID match
+        if (credential.getCredentialSubject() == null ||
+                !subjectDID.equals(credential.getCredentialSubject().getId())) {
+            throw new ChaincodeException(
+                    String.format("Credential %s does not belong to subject DID %s", credentialId, subjectDID),
+                    SLUDIErrors.UNAUTHORIZED_ACCESS.toString()
+            );
+        }
+
+        // Check if credential is active
+        if (!"active".equals(credential.getStatus())) {
+            throw new ChaincodeException(
+                    String.format("Credential %s is not active. Current status: %s", credentialId, credential.getStatus()),
+                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString()
+            );
+        }
+
+        // Check if credential has expired
+        try {
+            if (credential.getExpirationDate() != null) {
+                Instant expirationDate = Instant.parse(credential.getExpirationDate());
+                if (Instant.now().isAfter(expirationDate)) {
+                    throw new ChaincodeException(
+                            String.format("Credential %s has expired on %s", credentialId, credential.getExpirationDate()),
+                            SLUDIErrors.CREDENTIAL_EXPIRED.toString()
+                    );
+                }
+            }
+        } catch (DateTimeParseException e) {
+            throw new ChaincodeException(
+                    "Invalid expiration date format",
+                    SLUDIErrors.INVALID_DATE_FORMAT.toString()
+            );
+        }
+
+        return credential;
+    }
+
+    /**
+     * Read a verifiable credential from the ledger
      *
      * @param ctx the transaction context
      * @param credentialId the credential identifier
@@ -355,14 +434,46 @@ public final class SLUDIContract implements ContractInterface {
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public VerifiableCredential ReadCredential(final Context ctx, final String credentialId) {
-        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
+        // Input validation
+        if (credentialId == null || credentialId.trim().isEmpty()) {
+            throw new ChaincodeException("Credential ID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
+        }
 
+        // Read credential from state
+        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
         if (credentialJSON == null || credentialJSON.isEmpty()) {
             String errorMessage = String.format("Credential %s does not exist", credentialId);
             throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_NOT_FOUND.toString());
         }
 
-        return genson.deserialize(credentialJSON, VerifiableCredential.class);
+        // Deserialize credential
+        VerifiableCredential credential;
+        try {
+            credential = genson.deserialize(credentialJSON, VerifiableCredential.class);
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    String.format("Failed to deserialize credential %s: %s", credentialId, e.getMessage()),
+                    SLUDIErrors.DESERIALIZATION_ERROR.toString()
+            );
+        }
+
+        // Check credential status
+        if (!"active".equals(credential.getStatus())) {
+            throw new ChaincodeException(
+                    String.format("Credential %s is not active. Current status: %s", credentialId, credential.getStatus()),
+                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString()
+            );
+        }
+
+        // Verify issuer information exists
+        if (credential.getIssuer() == null || credential.getIssuer().trim().isEmpty()) {
+            throw new ChaincodeException(
+                    String.format("Credential %s has invalid issuer information", credentialId),
+                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString()
+            );
+        }
+
+        return credential;
     }
 
     /**
@@ -501,7 +612,7 @@ public final class SLUDIContract implements ContractInterface {
 
         // Update service endpoint if provided
         if (serviceEndpoint != null && !serviceEndpoint.isEmpty()) {
-            List<Service> services = didDoc.getService();
+            List<Services> services = didDoc.getServices();
             if (!services.isEmpty()) {
                 services.get(0).setServiceEndpoint(serviceEndpoint);
             }

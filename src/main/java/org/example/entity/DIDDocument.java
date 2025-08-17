@@ -39,7 +39,7 @@ public final class DIDDocument {
 
     @Property
     @Setter
-    private List<Service> service;
+    private List<Services> services;
 
     @Property
     @Setter
