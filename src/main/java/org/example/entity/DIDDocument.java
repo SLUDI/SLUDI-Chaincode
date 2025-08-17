@@ -19,7 +19,7 @@ public final class DIDDocument {
 
     @Property
     @Setter
-    private String version;
+    private String didVersion;
 
     @Property
     @Setter
@@ -39,7 +39,7 @@ public final class DIDDocument {
 
     @Property
     @Setter
-    private List<Service> service;
+    private List<Services> services;
 
     @Property
     @Setter
@@ -48,6 +48,14 @@ public final class DIDDocument {
     @Property
     @Setter
     private ProofData proof;
+
+    @Property
+    @Setter
+    private String blockchainTxId;
+
+    @Property
+    @Setter
+    private Long blockNumber;
 
     public DIDDocument() {
         // Default constructor

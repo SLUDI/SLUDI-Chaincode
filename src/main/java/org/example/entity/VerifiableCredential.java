@@ -13,7 +13,6 @@ import java.util.List;
 @AllArgsConstructor
 public final class VerifiableCredential {
 
-
     @Property
     @Setter
     private List<String> context;
@@ -24,7 +23,7 @@ public final class VerifiableCredential {
 
     @Property
     @Setter
-    private List<String> type;
+    private List<String> credentialTypes;
 
     @Property
     @Setter
@@ -50,8 +49,63 @@ public final class VerifiableCredential {
     @Setter
     private ProofData proof;
 
+    @Property
+    @Setter
+    private String createdAt;
+
+    @Property
+    @Setter
+    private String updatedAt;
+
+    @Property
+    @Setter
+    private String blockchainTxId;
+
+    @Property
+    @Setter
+    private Long blockNumber;
+
+    @Property
+    @Setter
+    private String revokedBy;
+
+    @Property
+    @Setter
+    private String revocationReason;
+
+    @Property
+    @Setter
+    private String revokedAt;
+
+    @Property
+    @Setter
+    private String revocationTxId;
+
+    @Property
+    @Setter
+    private Long revocationBlockNumber;
+
     public VerifiableCredential() {
         // Default constructor
+    }
+
+    public VerifiableCredential(List<String> context, String credentialId, List<String> type,
+                                String s, String nowTime, String expirationDate,
+                                CredentialSubject subject, String active, ProofData proof,
+                                String nowTime1, String nowTime2, String txId, long blockNumber) {
+        this.context = context;
+        this.id = credentialId;
+        this.credentialTypes = type;
+        this.issuer = s;
+        this.issuanceDate = nowTime;
+        this.expirationDate = expirationDate;
+        this.credentialSubject = subject;
+        this.status = active;
+        this.proof = proof;
+        this.createdAt = nowTime1;
+        this.updatedAt = nowTime2;
+        this.blockchainTxId = txId;
+        this.blockNumber = blockNumber;
     }
 }
 
