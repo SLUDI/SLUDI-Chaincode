@@ -13,7 +13,6 @@ import java.util.List;
 @AllArgsConstructor
 public final class VerifiableCredential {
 
-
     @Property
     @Setter
     private List<String> context;

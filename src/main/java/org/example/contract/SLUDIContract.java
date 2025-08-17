@@ -177,7 +177,6 @@ public final class SLUDIContract implements ContractInterface {
      * Issue a verifiable credential to a citizen
      *
      * @param ctx the transaction context
-     * @param credentialId unique credential identifier
      * @param subjectDID DID of the credential subject
      * @param credentialType type of credential (NIC, Passport, etc.)
      * @param fullName citizen's full name
@@ -188,23 +187,26 @@ public final class SLUDIContract implements ContractInterface {
      * @param faceImageHash hash of face image biometric
      * @param street address street
      * @param city address city
-     * @param province address province
+     * @param state address province
      * @param postalCode address postal code
+     * @param country address country
+     * @param district address district
+     * @param divisionalSecretariat address divisional secretariat
+     * @param gramaNiladhariDivision address grama niladhari division
      * @return the issued verifiable credential
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public VerifiableCredential IssueCredential(final Context ctx, final String credentialId,
-                                                final String subjectDID, final String credentialType,
+    public VerifiableCredential IssueCredentialNationalID(final Context ctx, final String subjectDID, final String credentialType,
                                                 final String fullName, final String nic,
                                                 final String dateOfBirth, final String citizenship,
                                                 final String fingerprintHash, final String faceImageHash,
                                                 final String street, final String city,
-                                                final String province, final String postalCode) {
+                                                final String state, final String postalCode, final String country,
+                                                          final String district, final String divisionalSecretariat,
+                                                          final String gramaNiladhariDivision) {
 
-        if (CredentialExists(ctx, credentialId)) {
-            String errorMessage = String.format("Credential %s already exists", credentialId);
-            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_ALREADY_EXISTS.toString());
-        }
+        // Create a unique credential ID
+        String credentialId = "credential:" + credentialType + ":" + subjectDID;
 
         // Verify that the subject DID exist
         if (!DIDExists(ctx, subjectDID)) {
@@ -218,14 +220,14 @@ public final class SLUDIContract implements ContractInterface {
 
         // Create type
         List<String> type = new ArrayList<>();
-        type.add("VerifiableCredential");
-        type.add("IdentityCredential");
+        type.add(credentialType);
 
         // Create biometric hashes
         BiometricHashes bioHashes = new BiometricHashes(fingerprintHash, faceImageHash);
 
         // Create address
-        Address address = new Address(street, city, province, postalCode);
+        Address address = new Address(street, city, state, postalCode, country,
+                                      district, divisionalSecretariat, gramaNiladhariDivision);
 
         // Create credential subject
         CredentialSubject subject = new CredentialSubject();
@@ -238,20 +240,22 @@ public final class SLUDIContract implements ContractInterface {
         subject.setBiometricHashes(bioHashes);
         subject.setAddress(address);
 
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
         // Create proof
         ProofData proof = new ProofData("Ed25519Signature2018",
-                Instant.now().toString(),
+                nowTime,
                 "did:sludi:government789#key-1",
                 generateSignature(credentialId + subjectDID + nic));
-
-        // Get current time in ISO 8601 format
-        String nowTime = getNowTime(ctx);
 
         // Get transaction ID and block number
         String txId = ctx.getStub().getTxId();
         long blockNumber = getBlockHeight(ctx.getStub());
 
-        String expirationDate = LocalDateTime.now().plusYears(25).toString(); // 25 years validity
+        // Get expiration date (25 years from now)
+        String expirationDate = getExpirationDate(nowTime, 25);
+
         // Create credential
         VerifiableCredential credential = new VerifiableCredential(context,
                 credentialId,
@@ -405,7 +409,6 @@ public final class SLUDIContract implements ContractInterface {
             throw new ChaincodeException("Credential already revoked", SLUDIErrors.CREDENTIAL_REVOKED.toString());
         }
 
-        // Get current time in ISO 8601 format
         String nowTime = getNowTime(ctx);
 
         // Get transaction ID and block number
@@ -706,6 +709,12 @@ public final class SLUDIContract implements ContractInterface {
         }
     }
 
+    /**
+     * Get the current time in ISO 8601 format
+     *
+     * @param ctx the transaction context
+     * @return current time as a string
+     */
     private String getNowTime(final Context ctx) {
         Instant currentTime = ctx.getStub().getTxTimestamp();
         Timestamp txTimestamp = Timestamp.newBuilder()
@@ -713,9 +722,22 @@ public final class SLUDIContract implements ContractInterface {
                 .setNanos(currentTime.getNano())
                 .build();
         String nowTime = LocalDateTime.ofInstant(Instant.ofEpochSecond(txTimestamp.getSeconds(), txTimestamp.getNanos()),
-                ZoneId.of("UTC")).toString();
+                ZoneId.of("Asia/Colombo")).toString();
 
         return nowTime;
+    }
+
+    /**
+     * Get expiration date
+     *
+     * @param startDate the start date in ISO 8601 format
+     * @param yearsToAdd number of years to add
+     * @return the expiration date in ISO 8601 format
+     */
+    private String getExpirationDate(final String startDate, final int yearsToAdd) {
+        LocalDateTime dateTime = LocalDateTime.parse(startDate);
+        dateTime = dateTime.plusYears(yearsToAdd);
+        return dateTime.toString();
     }
 
     /**
