@@ -3,6 +3,7 @@
  */
 package org.example.contract;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.google.protobuf.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -314,7 +315,11 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         // Find and verify credentials
-        List<VerifiableCredential> userCredentials = GetCredentialsByDID(ctx, userDID);
+        String credentialsJson = GetCredentialsByDID(ctx, userDID);
+        List<VerifiableCredential> userCredentials = genson.deserialize(
+                credentialsJson,
+                new com.owlike.genson.GenericType<List<VerifiableCredential>>() {}
+        );
         boolean verified = false;
 
         for (VerifiableCredential credential : userCredentials) {
@@ -484,20 +489,29 @@ public final class SLUDIContract implements ContractInterface {
      * @return list of credentials
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public List<VerifiableCredential> GetCredentialsByDID(final Context ctx, final String subjectDID) {
+    public String GetCredentialsByDID(final Context ctx, final String subjectDID) {
         ChaincodeStub stub = ctx.getStub();
         List<VerifiableCredential> credentials = new ArrayList<>();
 
         QueryResultsIterator<KeyValue> results = stub.getStateByRange("CREDENTIAL_", "CREDENTIAL_~");
 
         for (KeyValue result : results) {
-            VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
-            if (credential.getCredentialSubject().getId().equals(subjectDID)) {
-                credentials.add(credential);
+            try {
+                VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+
+                if (credential != null &&
+                        credential.getCredentialSubject() != null &&
+                        subjectDID.equals(credential.getCredentialSubject().getId())) {
+                    credentials.add(credential);
+                }
+            } catch (Exception e) {
+                // Log the error but continue processing other results
+                System.err.println("Error deserializing credential: " + e.getMessage());
             }
         }
 
-        return credentials;
+        // Return as JSON string to avoid serialization issues
+        return genson.serialize(credentials);
     }
 
     /**

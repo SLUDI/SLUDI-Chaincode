@@ -12,16 +12,15 @@ import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class BiometricHashes {
+public class BiometricHashes {
 
     @Property
-    @Setter
     private String fingerprintHash;
 
     @Property
-    @Setter
     private String faceImageHash;
 
     public BiometricHashes() {

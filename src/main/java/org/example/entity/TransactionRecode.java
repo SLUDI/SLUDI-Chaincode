@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.example.entity;
 
 import lombok.AllArgsConstructor;
@@ -7,19 +11,17 @@ import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class TransactionRecode {
+public class TransactionRecode {
 
     @Property
-    @Setter
     private String transactionId;
 
     @Property
-    @Setter
     private Long blockNumber;
 
     @Property
-    @Setter
     private String timestamp;
 }

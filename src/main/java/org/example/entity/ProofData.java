@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.example.entity;
 
 import lombok.AllArgsConstructor;
@@ -5,29 +9,30 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class ProofData {
+@JsonPropertyOrder({
+        "proofType", "created", "creator", "signatureValue"
+})
+public class ProofData {
 
     @Property
-    @Setter
     private String proofType;
 
     @Property
-    @Setter
     private String created;
 
     @Property
-    @Setter
     private String creator;
 
     @Property
-    @Setter
     private String signatureValue;
 
     public ProofData() {
-        // Default constructor
+        // Default constructor for serialization
     }
 }
