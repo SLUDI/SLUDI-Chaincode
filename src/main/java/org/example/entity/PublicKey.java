@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.example.entity;
 
 import lombok.AllArgsConstructor;
@@ -7,24 +11,21 @@ import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class PublicKey {
+public class PublicKey {
 
     @Property
-    @Setter
     private String id;
 
     @Property
-    @Setter
     private String type;
 
     @Property
-    @Setter
     private String controller;
 
     @Property
-    @Setter
     private String publicKeyBase58;
 
     public PublicKey() {

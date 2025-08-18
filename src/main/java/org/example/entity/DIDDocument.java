@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.example.entity;
 
 import lombok.AllArgsConstructor;
@@ -6,58 +10,67 @@ import lombok.Setter;
 import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class DIDDocument {
+public class DIDDocument {
 
     @Property
-    @Setter
     private String id;
 
     @Property
-    @Setter
     private String didVersion;
 
     @Property
-    @Setter
     private String didCreated;
 
     @Property
-    @Setter
     private String didUpdated;
 
     @Property
-    @Setter
     private List<PublicKey> publicKey;
 
     @Property
-    @Setter
     private List<String> authentication;
 
     @Property
-    @Setter
     private List<Services> services;
 
     @Property
-    @Setter
     private String status;
 
     @Property
-    @Setter
     private ProofData proof;
 
     @Property
-    @Setter
     private String blockchainTxId;
 
     @Property
-    @Setter
     private Long blockNumber;
 
     public DIDDocument() {
         // Default constructor
+        this.publicKey = new ArrayList<>();
+        this.authentication = new ArrayList<>();
+        this.services = new ArrayList<>();
+    }
+
+    public DIDDocument(String didId, String initialDIDVersion, String nowTime, String nowTime1,
+                       List<String> authentication, List<Services> services, String active,
+                       ProofData proof, String txId, long blockNumber) {
+        this.id = didId;
+        this.didVersion = initialDIDVersion;
+        this.didCreated = nowTime;
+        this.didUpdated = nowTime1;
+        this.authentication = authentication;
+        this.services = services;
+        this.status = active;
+        this.proof = proof;
+        this.blockchainTxId = txId;
+        this.blockNumber = blockNumber;
     }
 }

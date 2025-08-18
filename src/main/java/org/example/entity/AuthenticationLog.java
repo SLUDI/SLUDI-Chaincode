@@ -1,6 +1,9 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  */
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 package org.example.entity;
 
@@ -11,48 +14,39 @@ import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class AuthenticationLog {
+public class AuthenticationLog {
 
     @Property
-    @Setter
     private String id;
 
     @Property
-    @Setter
     private String timestamp;
 
     @Property
-    @Setter
     private String userDID;
 
     @Property
-    @Setter
     private String verifierDID;
 
     @Property
-    @Setter
     private String authType;
 
     @Property
-    @Setter
     private Location location;
 
     @Property
-    @Setter
     private DeviceInfo deviceInfo;
 
     @Property
-    @Setter
     private String result;
 
     @Property
-    @Setter
     private String challengeHash;
 
     @Property
-    @Setter
     private String responseSignature;
 
     public AuthenticationLog() {

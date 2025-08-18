@@ -3,6 +3,7 @@
  */
 package org.example.contract;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.google.protobuf.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -144,13 +145,6 @@ public final class SLUDIContract implements ContractInterface {
             throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
         }
 
-        // Create public key
-        List<PublicKey> publicKeys = new ArrayList<>();
-        publicKeys.add(new PublicKey(didId + "#key-1",
-                "Ed25519VerificationKey2018",
-                didId,
-                registration.getPublicKeyBase58()));
-
         // Create authentication
         List<String> authentication = new ArrayList<>();
         authentication.add(didId + "#key-1");
@@ -171,7 +165,6 @@ public final class SLUDIContract implements ContractInterface {
                 initialDIDVersion,
                 nowTime,
                 nowTime,
-                publicKeys,
                 authentication,
                 services,
                 "active",
@@ -314,7 +307,11 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         // Find and verify credentials
-        List<VerifiableCredential> userCredentials = GetCredentialsByDID(ctx, userDID);
+        String credentialsJson = GetCredentialsByDID(ctx, userDID);
+        List<VerifiableCredential> userCredentials = genson.deserialize(
+                credentialsJson,
+                new com.owlike.genson.GenericType<List<VerifiableCredential>>() {}
+        );
         boolean verified = false;
 
         for (VerifiableCredential credential : userCredentials) {
@@ -484,20 +481,29 @@ public final class SLUDIContract implements ContractInterface {
      * @return list of credentials
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public List<VerifiableCredential> GetCredentialsByDID(final Context ctx, final String subjectDID) {
+    public String GetCredentialsByDID(final Context ctx, final String subjectDID) {
         ChaincodeStub stub = ctx.getStub();
         List<VerifiableCredential> credentials = new ArrayList<>();
 
         QueryResultsIterator<KeyValue> results = stub.getStateByRange("CREDENTIAL_", "CREDENTIAL_~");
 
         for (KeyValue result : results) {
-            VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
-            if (credential.getCredentialSubject().getId().equals(subjectDID)) {
-                credentials.add(credential);
+            try {
+                VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+
+                if (credential != null &&
+                        credential.getCredentialSubject() != null &&
+                        subjectDID.equals(credential.getCredentialSubject().getId())) {
+                    credentials.add(credential);
+                }
+            } catch (Exception e) {
+                // Log the error but continue processing other results
+                System.err.println("Error deserializing credential: " + e.getMessage());
             }
         }
 
-        return credentials;
+        // Return as JSON string to avoid serialization issues
+        return genson.serialize(credentials);
     }
 
     /**
@@ -594,7 +600,7 @@ public final class SLUDIContract implements ContractInterface {
      * @return updated DID document
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public DIDDocument UpdateDID(final Context ctx, final String didId, final String newPublicKeyBase58,
+    public DIDDocument UpdateDIDPublicKey(final Context ctx, final String didId, final String newPublicKeyBase58,
                                  final String serviceEndpoint) {
         DIDDocument didDoc = ReadDID(ctx, didId);
 
@@ -605,6 +611,11 @@ public final class SLUDIContract implements ContractInterface {
         // Update public key if provided
         if (newPublicKeyBase58 != null && !newPublicKeyBase58.isEmpty()) {
             List<PublicKey> publicKeys = didDoc.getPublicKey();
+            if (publicKeys == null) {
+                publicKeys = new ArrayList<>();
+                didDoc.setPublicKey(publicKeys);
+            }
+
             if (!publicKeys.isEmpty()) {
                 publicKeys.get(0).setPublicKeyBase58(newPublicKeyBase58);
             }
@@ -613,12 +624,18 @@ public final class SLUDIContract implements ContractInterface {
         // Update service endpoint if provided
         if (serviceEndpoint != null && !serviceEndpoint.isEmpty()) {
             List<Services> services = didDoc.getServices();
+            if (services == null) {
+                services = new ArrayList<>();
+                didDoc.setServices(services);
+            }
             if (!services.isEmpty()) {
                 services.get(0).setServiceEndpoint(serviceEndpoint);
             }
         }
 
-        didDoc.setDidUpdated(Instant.now().toString());
+        String nowTime = getNowTime(ctx);
+
+        didDoc.setDidUpdated(nowTime);
         didDoc.setDidVersion(incrementVersion(didDoc.getDidVersion()));
 
         return putDID(ctx, didDoc);

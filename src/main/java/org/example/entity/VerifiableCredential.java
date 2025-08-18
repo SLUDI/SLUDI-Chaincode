@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package org.example.entity;
 
 import lombok.AllArgsConstructor;
@@ -5,107 +9,99 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Getter
+@Setter
 @DataType()
 @AllArgsConstructor
-public final class VerifiableCredential {
+@JsonPropertyOrder({
+        "context", "id", "credentialTypes", "issuer", "issuanceDate", "expirationDate",
+        "credentialSubject", "status", "proof", "createdAt", "updatedAt",
+        "blockchainTxId", "blockNumber", "revokedBy", "revocationReason",
+        "revokedAt", "revocationTxId", "revocationBlockNumber"
+})
+public class VerifiableCredential {
 
     @Property
-    @Setter
-    private List<String> context;
+    private List<String> context = new ArrayList<>();
 
     @Property
-    @Setter
     private String id;
 
     @Property
-    @Setter
-    private List<String> credentialTypes;
+    private List<String> credentialTypes = new ArrayList<>();
 
     @Property
-    @Setter
     private String issuer;
 
     @Property
-    @Setter
     private String issuanceDate;
 
     @Property
-    @Setter
     private String expirationDate;
 
     @Property
-    @Setter
     private CredentialSubject credentialSubject;
 
     @Property
-    @Setter
     private String status;
 
     @Property
-    @Setter
     private ProofData proof;
 
     @Property
-    @Setter
     private String createdAt;
 
     @Property
-    @Setter
     private String updatedAt;
 
     @Property
-    @Setter
     private String blockchainTxId;
 
     @Property
-    @Setter
     private Long blockNumber;
 
     @Property
-    @Setter
     private String revokedBy;
 
     @Property
-    @Setter
     private String revocationReason;
 
     @Property
-    @Setter
     private String revokedAt;
 
     @Property
-    @Setter
     private String revocationTxId;
 
     @Property
-    @Setter
     private Long revocationBlockNumber;
 
     public VerifiableCredential() {
-        // Default constructor
+        // Default constructor for serialization
+        this.context = new ArrayList<>();
+        this.credentialTypes = new ArrayList<>();
     }
 
     public VerifiableCredential(List<String> context, String credentialId, List<String> type,
-                                String s, String nowTime, String expirationDate,
-                                CredentialSubject subject, String active, ProofData proof,
-                                String nowTime1, String nowTime2, String txId, long blockNumber) {
-        this.context = context;
+                                String issuer, String issuanceDate, String expirationDate,
+                                CredentialSubject subject, String status, ProofData proof,
+                                String createdAt, String updatedAt, String txId, long blockNumber) {
+        this.context = context != null ? context : new ArrayList<>();
         this.id = credentialId;
-        this.credentialTypes = type;
-        this.issuer = s;
-        this.issuanceDate = nowTime;
+        this.credentialTypes = type != null ? type : new ArrayList<>();
+        this.issuer = issuer;
+        this.issuanceDate = issuanceDate;
         this.expirationDate = expirationDate;
         this.credentialSubject = subject;
-        this.status = active;
+        this.status = status;
         this.proof = proof;
-        this.createdAt = nowTime1;
-        this.updatedAt = nowTime2;
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
         this.blockchainTxId = txId;
         this.blockNumber = blockNumber;
     }
 }
-
