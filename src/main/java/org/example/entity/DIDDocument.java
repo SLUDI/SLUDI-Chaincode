@@ -10,6 +10,7 @@ import lombok.Setter;
 import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
+import java.util.ArrayList;
 import java.util.List;
 
 @Getter
@@ -53,5 +54,23 @@ public class DIDDocument {
 
     public DIDDocument() {
         // Default constructor
+        this.publicKey = new ArrayList<>();
+        this.authentication = new ArrayList<>();
+        this.services = new ArrayList<>();
+    }
+
+    public DIDDocument(String didId, String initialDIDVersion, String nowTime, String nowTime1,
+                       List<String> authentication, List<Services> services, String active,
+                       ProofData proof, String txId, long blockNumber) {
+        this.id = didId;
+        this.didVersion = initialDIDVersion;
+        this.didCreated = nowTime;
+        this.didUpdated = nowTime1;
+        this.authentication = authentication;
+        this.services = services;
+        this.status = active;
+        this.proof = proof;
+        this.blockchainTxId = txId;
+        this.blockNumber = blockNumber;
     }
 }

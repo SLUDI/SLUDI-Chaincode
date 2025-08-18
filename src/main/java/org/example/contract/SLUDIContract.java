@@ -145,13 +145,6 @@ public final class SLUDIContract implements ContractInterface {
             throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
         }
 
-        // Create public key
-        List<PublicKey> publicKeys = new ArrayList<>();
-        publicKeys.add(new PublicKey(didId + "#key-1",
-                "Ed25519VerificationKey2018",
-                didId,
-                registration.getPublicKeyBase58()));
-
         // Create authentication
         List<String> authentication = new ArrayList<>();
         authentication.add(didId + "#key-1");
@@ -172,7 +165,6 @@ public final class SLUDIContract implements ContractInterface {
                 initialDIDVersion,
                 nowTime,
                 nowTime,
-                publicKeys,
                 authentication,
                 services,
                 "active",
@@ -608,7 +600,7 @@ public final class SLUDIContract implements ContractInterface {
      * @return updated DID document
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public DIDDocument UpdateDID(final Context ctx, final String didId, final String newPublicKeyBase58,
+    public DIDDocument UpdateDIDPublicKey(final Context ctx, final String didId, final String newPublicKeyBase58,
                                  final String serviceEndpoint) {
         DIDDocument didDoc = ReadDID(ctx, didId);
 
@@ -619,6 +611,11 @@ public final class SLUDIContract implements ContractInterface {
         // Update public key if provided
         if (newPublicKeyBase58 != null && !newPublicKeyBase58.isEmpty()) {
             List<PublicKey> publicKeys = didDoc.getPublicKey();
+            if (publicKeys == null) {
+                publicKeys = new ArrayList<>();
+                didDoc.setPublicKey(publicKeys);
+            }
+
             if (!publicKeys.isEmpty()) {
                 publicKeys.get(0).setPublicKeyBase58(newPublicKeyBase58);
             }
@@ -627,12 +624,18 @@ public final class SLUDIContract implements ContractInterface {
         // Update service endpoint if provided
         if (serviceEndpoint != null && !serviceEndpoint.isEmpty()) {
             List<Services> services = didDoc.getServices();
+            if (services == null) {
+                services = new ArrayList<>();
+                didDoc.setServices(services);
+            }
             if (!services.isEmpty()) {
                 services.get(0).setServiceEndpoint(serviceEndpoint);
             }
         }
 
-        didDoc.setDidUpdated(Instant.now().toString());
+        String nowTime = getNowTime(ctx);
+
+        didDoc.setDidUpdated(nowTime);
         didDoc.setDidVersion(incrementVersion(didDoc.getDidVersion()));
 
         return putDID(ctx, didDoc);

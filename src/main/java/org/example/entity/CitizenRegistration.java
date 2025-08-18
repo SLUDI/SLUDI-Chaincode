@@ -20,9 +20,6 @@ public class CitizenRegistration {
     private String userId;
 
     @Property
-    private String publicKeyBase58;
-
-    @Property
     private String fullName;
 
     @Property
