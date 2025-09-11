@@ -46,9 +46,6 @@ public class AuthenticationLog {
     @Property
     private String challengeHash;
 
-    @Property
-    private String responseSignature;
-
     public AuthenticationLog() {
         // Default constructor for serialization
     }

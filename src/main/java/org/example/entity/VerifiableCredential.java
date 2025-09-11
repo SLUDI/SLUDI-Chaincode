@@ -20,9 +20,9 @@ import java.util.List;
 @AllArgsConstructor
 @JsonPropertyOrder({
         "context", "id", "credentialTypes", "issuer", "issuanceDate", "expirationDate",
-        "credentialSubject", "status", "proof", "createdAt", "updatedAt",
-        "blockchainTxId", "blockNumber", "revokedBy", "revocationReason",
-        "revokedAt", "revocationTxId", "revocationBlockNumber"
+        "credentialSubjectHash", "credentialSubjectIpfsHash", "status", "proof",
+        "createdAt", "updatedAt", "blockchainTxId", "blockNumber", "revokedBy",
+        "revocationReason", "revokedAt", "revocationTxId", "revocationBlockNumber"
 })
 public class VerifiableCredential {
 
@@ -45,7 +45,13 @@ public class VerifiableCredential {
     private String expirationDate;
 
     @Property
-    private CredentialSubject credentialSubject;
+    private String subjectDID;
+
+    @Property
+    private String credentialSubjectHash;
+
+    @Property
+    private List<SupportingDocument> supportingDocuments = new ArrayList<>();
 
     @Property
     private String status;
@@ -53,6 +59,7 @@ public class VerifiableCredential {
     @Property
     private ProofData proof;
 
+    // Blockchain metadata
     @Property
     private String createdAt;
 
@@ -65,6 +72,7 @@ public class VerifiableCredential {
     @Property
     private Long blockNumber;
 
+    // Revocation fields
     @Property
     private String revokedBy;
 
@@ -87,8 +95,8 @@ public class VerifiableCredential {
     }
 
     public VerifiableCredential(List<String> context, String credentialId, List<String> type,
-                                String issuer, String issuanceDate, String expirationDate,
-                                CredentialSubject subject, String status, ProofData proof,
+                                String issuer, String issuanceDate, String expirationDate, String subjectDID,
+                                String credentialSubjectHash, String status, ProofData proof,
                                 String createdAt, String updatedAt, String txId, long blockNumber) {
         this.context = context != null ? context : new ArrayList<>();
         this.id = credentialId;
@@ -96,7 +104,8 @@ public class VerifiableCredential {
         this.issuer = issuer;
         this.issuanceDate = issuanceDate;
         this.expirationDate = expirationDate;
-        this.credentialSubject = subject;
+        this.subjectDID = subjectDID;
+        this.credentialSubjectHash = credentialSubjectHash;
         this.status = status;
         this.proof = proof;
         this.createdAt = createdAt;

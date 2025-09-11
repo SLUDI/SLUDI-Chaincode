@@ -14,7 +14,7 @@ This repository contains enterprise-grade Java chaincodes for Hyperledger Fabric
 ## Table of Contents
 
 1. [Prerequisites](#prerequisites)
-2[Development Setup](#development-setup)
+2. [Development Setup](#development-setup)
 
 ## Prerequisites
 

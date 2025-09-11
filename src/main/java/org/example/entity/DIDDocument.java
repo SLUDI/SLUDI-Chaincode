@@ -32,7 +32,7 @@ public class DIDDocument {
     private String didUpdated;
 
     @Property
-    private List<PublicKey> publicKey;
+    private List<PublicKeys> publicKeys;
 
     @Property
     private List<String> authentication;
@@ -54,7 +54,7 @@ public class DIDDocument {
 
     public DIDDocument() {
         // Default constructor
-        this.publicKey = new ArrayList<>();
+        this.publicKeys = new ArrayList<>();
         this.authentication = new ArrayList<>();
         this.services = new ArrayList<>();
     }

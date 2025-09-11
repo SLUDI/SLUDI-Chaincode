@@ -14,27 +14,21 @@ import org.hyperledger.fabric.contract.annotation.Property;
 @Setter
 @DataType()
 @AllArgsConstructor
-public class CitizenRegistration {
+public class PublicKeys {
 
     @Property
-    private String userId;
+    private String id;
 
     @Property
-    private String fullName;
+    private String type;
 
     @Property
-    private String nic;
+    private String controller;
 
     @Property
-    private String dateOfBirth;
+    private String publicKeyBase58;
 
-    @Property
-    private String fingerprintHash;
-
-    @Property
-    private String faceImageHash;
-
-    public CitizenRegistration() {
+    public PublicKeys() {
         // Default constructor
     }
 }

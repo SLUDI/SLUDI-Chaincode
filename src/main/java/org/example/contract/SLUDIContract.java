@@ -3,15 +3,17 @@
  */
 package org.example.contract;
 
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.google.protobuf.Timestamp;
+
+import java.nio.charset.StandardCharsets;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.Signature;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.security.MessageDigest;
 
@@ -69,7 +71,10 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Initial DID version
      */
-    String initialDIDVersion = "1.0";
+    private final String initialDIDVersion = "1.0";
+
+    private static final String SIGNATURE_ALGORITHM = "Ed25519";
+    private static final String PROOF_TYPE = "Ed25519Signature2018";
 
     /**
      * Initialize the ledger with default government issuer DID
@@ -82,8 +87,8 @@ public final class SLUDIContract implements ContractInterface {
         String timestamp = "2025-01-01T00:00:00.000Z";
 
         // Create Government Issuer DID
-        List<PublicKey> govPublicKeys = new ArrayList<>();
-        govPublicKeys.add(new PublicKey("did:sludi:government789#key-1",
+        List<PublicKeys> govPublicKeys = new ArrayList<>();
+        govPublicKeys.add(new PublicKeys("did:sludi:government789#key-1",
                 "Ed25519VerificationKey2018",
                 "did:sludi:government789",
                 "H3C2AVvLMv6gmMNam3uVAjZpfkcJCwDwnZn6z3wXmqPV"));
@@ -120,10 +125,13 @@ public final class SLUDIContract implements ContractInterface {
      * Register a new citizen with DID creation
      *
      * @param ctx the transaction context
-     * @param registration the citizen registration data
+     * @param nic the NIC number of citizen
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public DIDDocument RegisterCitizen(final Context ctx, final CitizenRegistration registration) {
+    public DIDDocument CreateDID(
+            final Context ctx,
+            final String nic,
+            final String signatureValue) {
 
         // Get current time in ISO 8601 format
         String nowTime = getNowTime(ctx);
@@ -132,7 +140,7 @@ public final class SLUDIContract implements ContractInterface {
         String txId = ctx.getStub().getTxId();
         long blockNumber = getBlockHeight(ctx.getStub());
 
-        String didId = "did:sludi:" + registration.getNic();
+        String didId = "did:sludi:" + nic;
 
         if (DIDExists(ctx, didId)) {
             String errorMessage = String.format("DID %s already exists", didId);
@@ -141,7 +149,7 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         // Validate NIC format (basic validation)
-        if (registration.getNic() == null || registration.getNic().length() != 12) {
+        if (nic == null || nic.length() != 12) {
             throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
         }
 
@@ -155,11 +163,17 @@ public final class SLUDIContract implements ContractInterface {
                 "CredentialRepositoryService",
                 "https://sludi.gov.lk/credentials"));
 
+        // Get issuer info from Fabric identity
+        String issuerMSP = ctx.getClientIdentity().getMSPID();
+        String issuerDID = "did:sludi:" + issuerMSP.toLowerCase();
+
         // Create proof
-        ProofData proof = new ProofData("Ed25519Signature2018",
+        ProofData proof = new ProofData(
+                PROOF_TYPE,
                 nowTime,
-                "did:sludi:government789#key-1",
-                generateSignature(didId + registration.getFullName() + registration.getNic()));
+                issuerDID + "#key-1",
+                signatureValue
+        );
 
         DIDDocument didDoc = new DIDDocument(didId,
                 initialDIDVersion,
@@ -176,36 +190,24 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-     * Issue a verifiable credential to a citizen
+     * Issue a verifiable credential
      *
      * @param ctx the transaction context
      * @param subjectDID DID of the credential subject
      * @param credentialType type of credential (NIC, Passport, etc.)
-     * @param fullName citizen's full name
-     * @param nic National Identity Card number
-     * @param dateOfBirth date of birth
-     * @param citizenship citizenship status
-     * @param fingerprintHash hash of fingerprint biometric
-     * @param faceImageHash hash of face image biometric
-     * @param street address street
-     * @param city address city
-     * @param state address province
-     * @param postalCode address postal code
-     * @param country address country
-     * @param district address district
-     * @param divisionalSecretariat address divisional secretariat
-     * @param gramaNiladhariDivision address grama niladhari division
+     * @param supportingDocuments List of hash values supportingDocuments
+     * @param credentialSubjectHash hash value of credentialSubject
+     * @param signatureValue signature of issued Org
      * @return the issued verifiable credential
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public VerifiableCredential IssueCredentialNationalID(final Context ctx, final String subjectDID, final String credentialType,
-                                                final String fullName, final String nic,
-                                                final String dateOfBirth, final String citizenship, final String gender, final String nationality,
-                                                final String fingerprintHash, final String faceImageHash,
-                                                final String street, final String city,
-                                                final String state, final String postalCode, final String country,
-                                                          final String district, final String divisionalSecretariat,
-                                                          final String gramaNiladhariDivision) {
+    public VerifiableCredential IssueCredential(
+            final Context ctx,
+            final String subjectDID,
+            final String credentialType,
+            final List<SupportingDocument> supportingDocuments,
+            final String credentialSubjectHash,
+            final String signatureValue) {
 
         // Create a unique credential ID
         String credentialId = "credential:" + credentialType + ":" + subjectDID;
@@ -224,114 +226,51 @@ public final class SLUDIContract implements ContractInterface {
         List<String> type = new ArrayList<>();
         type.add(credentialType);
 
-        // Create biometric hashes
-        BiometricHashes bioHashes = new BiometricHashes(fingerprintHash, faceImageHash);
-
-        // Create address
-        Address address = new Address(street, city, district, postalCode, divisionalSecretariat,
-                gramaNiladhariDivision, state, country);
-
-        // Create credential subject
-        CredentialSubject subject = new CredentialSubject();
-        subject.setId(subjectDID);
-        subject.setNic(nic);
-        subject.setFullName(fullName);
-        subject.setDateOfBirth(dateOfBirth);
-        subject.setCitizenship(citizenship);
-        subject.setGender(gender);
-        subject.setNationality(nationality);
-        subject.setBiometricHashes(bioHashes);
-        subject.setAddress(address);
-
         // Get current time
         String nowTime = getNowTime(ctx);
 
+        // Get issuer info from Fabric identity
+        String issuerMSP = ctx.getClientIdentity().getMSPID();
+        String issuerDID = "did:sludi:" + issuerMSP.toLowerCase();
+
         // Create proof
-        ProofData proof = new ProofData("Ed25519Signature2018",
+        ProofData proof = new ProofData(
+                PROOF_TYPE,
                 nowTime,
-                "did:sludi:government789#key-1",
-                generateSignature(credentialId + subjectDID + nic));
+                issuerDID + "#key-1",
+                signatureValue
+        );
 
         // Get transaction ID and block number
         String txId = ctx.getStub().getTxId();
         long blockNumber = getBlockHeight(ctx.getStub());
 
-        // Get expiration date (25 years from now)
+        // Expiration date (25 years from now)
         String expirationDate = getExpirationDate(nowTime, 25);
 
         // Create credential
-        VerifiableCredential credential = new VerifiableCredential(context,
+        VerifiableCredential credential = new VerifiableCredential(
+                context,
                 credentialId,
                 type,
-                "did:sludi:government789",
+                issuerDID,
                 nowTime,
                 expirationDate,
-                subject,
+                subjectDID,
+                credentialSubjectHash,
                 "active",
                 proof,
                 nowTime,
                 nowTime,
                 txId,
-                blockNumber);
+                blockNumber
+        );
+
+        if (supportingDocuments != null) {
+            credential.setSupportingDocuments(supportingDocuments);
+        }
 
         return putCredential(ctx, credential);
-    }
-
-    /**
-     * Verify a citizen's identity using their DID and biometric hashes
-     *
-     * @param ctx the transaction context
-     * @param userDID the DID to verify
-     * @param verifierDID the DID of the entity performing verification
-     * @param authType type of authentication
-     * @param providedFingerprintHash provided fingerprint hash for verification
-     * @param providedFaceImageHash provided face image hash for verification
-     * @return authentication result
-     */
-    @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public String VerifyCitizen(final Context ctx, final String userDID, final String verifierDID,
-                                final String authType, final String providedFingerprintHash,
-                                final String providedFaceImageHash) {
-
-        // Check if DID exist
-        if (!DIDExists(ctx, userDID)) {
-            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not found");
-            throw new ChaincodeException("DID not found", SLUDIErrors.DID_NOT_FOUND.toString());
-        }
-
-        // Get DID document
-        DIDDocument didDoc = ReadDID(ctx, userDID);
-        if (!"active".equals(didDoc.getStatus())) {
-            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not active");
-            throw new ChaincodeException("DID not active", SLUDIErrors.VERIFICATION_FAILED.toString());
-        }
-
-        // Find and verify credentials
-        String credentialsJson = GetCredentialsByDID(ctx, userDID);
-        List<VerifiableCredential> userCredentials = genson.deserialize(
-                credentialsJson,
-                new com.owlike.genson.GenericType<List<VerifiableCredential>>() {}
-        );
-        boolean verified = false;
-
-        for (VerifiableCredential credential : userCredentials) {
-            if ("active".equals(credential.getStatus())) {
-                BiometricHashes storedHashes = credential.getCredentialSubject().getBiometricHashes();
-
-                if (storedHashes.getFingerprintHash().equals(providedFingerprintHash) &&
-                        storedHashes.getFaceImageHash().equals(providedFaceImageHash)) {
-                    verified = true;
-                    break;
-                }
-            }
-        }
-
-        String result = verified ? "success" : "failed";
-        String reason = verified ? "Biometric verification successful" : "Biometric verification failed";
-
-        logAuthentication(ctx, userDID, verifierDID, authType, result, reason);
-
-        return result;
     }
 
     /**
@@ -342,7 +281,9 @@ public final class SLUDIContract implements ContractInterface {
      * @return the DID document
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public DIDDocument ReadDID(final Context ctx, final String didId) {
+    public DIDDocument ReadDID(
+            final Context ctx,
+            final String didId) {
         String didJSON = ctx.getStub().getStringState("DID_" + didId);
 
         if (didJSON == null || didJSON.isEmpty()) {
@@ -351,75 +292,6 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         return genson.deserialize(didJSON, DIDDocument.class);
-    }
-
-    /**
-     * Read a verifiable credential from the ledger
-     * * @param ctx the transaction context
-     * @param credentialId the credential identifier
-     * @param subjectDID the DID of the credential subject
-     */
-    @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public VerifiableCredential ReadCredentialWithDID(final Context ctx, final String credentialId, final String subjectDID) {
-        // Input validation
-        if (credentialId == null || credentialId.trim().isEmpty()) {
-            throw new ChaincodeException("Credential ID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
-        }
-        if (subjectDID == null || subjectDID.trim().isEmpty()) {
-            throw new ChaincodeException("Subject DID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
-        }
-
-        // Read credential from state
-        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
-        if (credentialJSON == null || credentialJSON.isEmpty()) {
-            String errorMessage = String.format("Credential %s does not exist", credentialId);
-            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_NOT_FOUND.toString());
-        }
-
-        // Deserialize and validate credential
-        VerifiableCredential credential;
-        try {
-            credential = genson.deserialize(credentialJSON, VerifiableCredential.class);
-        } catch (Exception e) {
-            throw new ChaincodeException("Failed to deserialize credential", SLUDIErrors.DESERIALIZATION_ERROR.toString());
-        }
-
-        // Validate subject DID match
-        if (credential.getCredentialSubject() == null ||
-                !subjectDID.equals(credential.getCredentialSubject().getId())) {
-            throw new ChaincodeException(
-                    String.format("Credential %s does not belong to subject DID %s", credentialId, subjectDID),
-                    SLUDIErrors.UNAUTHORIZED_ACCESS.toString()
-            );
-        }
-
-        // Check if credential is active
-        if (!"active".equals(credential.getStatus())) {
-            throw new ChaincodeException(
-                    String.format("Credential %s is not active. Current status: %s", credentialId, credential.getStatus()),
-                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString()
-            );
-        }
-
-        // Check if credential has expired
-        try {
-            if (credential.getExpirationDate() != null) {
-                Instant expirationDate = Instant.parse(credential.getExpirationDate());
-                if (Instant.now().isAfter(expirationDate)) {
-                    throw new ChaincodeException(
-                            String.format("Credential %s has expired on %s", credentialId, credential.getExpirationDate()),
-                            SLUDIErrors.CREDENTIAL_EXPIRED.toString()
-                    );
-                }
-            }
-        } catch (DateTimeParseException e) {
-            throw new ChaincodeException(
-                    "Invalid expiration date format",
-                    SLUDIErrors.INVALID_DATE_FORMAT.toString()
-            );
-        }
-
-        return credential;
     }
 
     /**
@@ -481,7 +353,10 @@ public final class SLUDIContract implements ContractInterface {
      * @return list of credentials
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public String GetCredentialsByDID(final Context ctx, final String subjectDID) {
+    public String GetCredentialsByDID(
+            final Context ctx,
+            final String subjectDID) {
+
         ChaincodeStub stub = ctx.getStub();
         List<VerifiableCredential> credentials = new ArrayList<>();
 
@@ -491,9 +366,7 @@ public final class SLUDIContract implements ContractInterface {
             try {
                 VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
 
-                if (credential != null &&
-                        credential.getCredentialSubject() != null &&
-                        subjectDID.equals(credential.getCredentialSubject().getId())) {
+                if (credential != null && subjectDID.equals(credential.getSubjectDID())) {
                     credentials.add(credential);
                 }
             } catch (Exception e) {
@@ -610,10 +483,10 @@ public final class SLUDIContract implements ContractInterface {
 
         // Update public key if provided
         if (newPublicKeyBase58 != null && !newPublicKeyBase58.isEmpty()) {
-            List<PublicKey> publicKeys = didDoc.getPublicKey();
+            List<PublicKeys> publicKeys = didDoc.getPublicKeys();
             if (publicKeys == null) {
                 publicKeys = new ArrayList<>();
-                didDoc.setPublicKey(publicKeys);
+                didDoc.setPublicKeys(publicKeys);
             }
 
             if (!publicKeys.isEmpty()) {
@@ -785,17 +658,41 @@ public final class SLUDIContract implements ContractInterface {
         log.setAuthType(authType);
         log.setResult(result);
         log.setChallengeHash(generateHash(userDID + verifierDID + System.currentTimeMillis()));
-        log.setResponseSignature(generateSignature(result + reason));
 
         String logJson = genson.serialize(log);
         ctx.getStub().putStringState("AUTH_LOG_" + logId, logJson);
     }
 
     /**
-     * Generate a simple signature (for demo purposes - in production use proper cryptographic signing)
+     * Generate Ed25519 signature
      */
-    private String generateSignature(final String data) {
-        return "sig_" + generateHash(data);
+    private String generateSignature(String data, PrivateKey privateKey) {
+        try {
+            Signature signature = Signature.getInstance(SIGNATURE_ALGORITHM);
+            signature.initSign(privateKey);
+            signature.update(data.getBytes(StandardCharsets.UTF_8));
+
+            byte[] signatureBytes = signature.sign();
+            return Base64.getEncoder().encodeToString(signatureBytes);
+        } catch (Exception e) {
+            throw new RuntimeException("Error generating Ed25519 signature", e);
+        }
+    }
+
+    /**
+     * Verify Ed25519 signature
+     */
+    public boolean verifySignature(String data, String signatureValue, PublicKey publicKey) {
+        try {
+            Signature signature = Signature.getInstance(SIGNATURE_ALGORITHM);
+            signature.initVerify(publicKey);
+            signature.update(data.getBytes(StandardCharsets.UTF_8));
+
+            byte[] signatureBytes = Base64.getDecoder().decode(signatureValue);
+            return signature.verify(signatureBytes);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
