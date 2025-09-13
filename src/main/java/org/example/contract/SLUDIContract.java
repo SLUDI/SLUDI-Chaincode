@@ -3,17 +3,13 @@
  */
 package org.example.contract;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.Timestamp;
 
-import java.nio.charset.StandardCharsets;
-import java.security.PrivateKey;
-import java.security.PublicKey;
-import java.security.Signature;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.security.MessageDigest;
 
@@ -104,6 +100,7 @@ public final class SLUDIContract implements ContractInterface {
         ProofData govProof = new ProofData("Ed25519Signature2018",
                 timestamp,
                 "did:sludi:government789#key-1",
+                "did:sludi:government789",
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
@@ -125,68 +122,63 @@ public final class SLUDIContract implements ContractInterface {
      * Register a new citizen with DID creation
      *
      * @param ctx the transaction context
-     * @param nic the NIC number of citizen
+     * @param didId the DID of citizen
+     * @param createTime the Creation time
+     * @param proofJson the Proof of Data
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public DIDDocument CreateDID(
             final Context ctx,
-            final String nic,
-            final String signatureValue) {
+            final String didId,
+            final String createTime,
+            final String proofJson) {
 
-        // Get current time in ISO 8601 format
-        String nowTime = getNowTime(ctx);
+        try {
+            // Deserialize proof JSON
+            ObjectMapper mapper = new ObjectMapper();
+            ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-        // Get transaction ID and block number
-        String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
+            // Get current time
+            String nowTime = getNowTime(ctx);
 
-        String didId = "did:sludi:" + nic;
+            // Transaction info
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
 
-        if (DIDExists(ctx, didId)) {
-            String errorMessage = String.format("DID %s already exists", didId);
-            System.out.println(errorMessage);
-            throw new ChaincodeException(errorMessage, SLUDIErrors.DID_ALREADY_EXISTS.toString());
+            // Authentication
+            List<String> authentication = new ArrayList<>();
+            authentication.add(didId + "#key-1");
+
+            // Services
+            List<Services> services = new ArrayList<>();
+            services.add(new Services(
+                    didId + "#credential-repository",
+                    "CredentialRepositoryService",
+                    "https://sludi.gov.lk/credentials"
+            ));
+
+            // Create DID document
+            DIDDocument didDoc = new DIDDocument(
+                    didId,
+                    initialDIDVersion,
+                    createTime,
+                    nowTime,
+                    authentication,
+                    services,
+                    "active",
+                    proof,
+                    txId,
+                    blockNumber
+            );
+
+            return putDID(ctx, didDoc);
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to create DID: " + e.getMessage(),
+                    SLUDIErrors.INVALID_INPUT.toString()
+            );
         }
-
-        // Validate NIC format (basic validation)
-        if (nic == null || nic.length() != 12) {
-            throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
-        }
-
-        // Create authentication
-        List<String> authentication = new ArrayList<>();
-        authentication.add(didId + "#key-1");
-
-        // Create services
-        List<Services> services = new ArrayList<>();
-        services.add(new Services(didId + "#credential-repository",
-                "CredentialRepositoryService",
-                "https://sludi.gov.lk/credentials"));
-
-        // Get issuer info from Fabric identity
-        String issuerMSP = ctx.getClientIdentity().getMSPID();
-        String issuerDID = "did:sludi:" + issuerMSP.toLowerCase();
-
-        // Create proof
-        ProofData proof = new ProofData(
-                PROOF_TYPE,
-                nowTime,
-                issuerDID + "#key-1",
-                signatureValue
-        );
-
-        DIDDocument didDoc = new DIDDocument(didId,
-                initialDIDVersion,
-                nowTime,
-                nowTime,
-                authentication,
-                services,
-                "active",
-                proof,
-                txId,
-                blockNumber);
-
-        return putDID(ctx, didDoc);
     }
 
     /**
@@ -194,83 +186,85 @@ public final class SLUDIContract implements ContractInterface {
      *
      * @param ctx the transaction context
      * @param subjectDID DID of the credential subject
+     * @param issuerDID DID of issue org
      * @param credentialType type of credential (NIC, Passport, etc.)
      * @param supportingDocuments List of hash values supportingDocuments
      * @param credentialSubjectHash hash value of credentialSubject
-     * @param signatureValue signature of issued Org
+     * @param proofJson Proof of Data
      * @return the issued verifiable credential
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public VerifiableCredential IssueCredential(
             final Context ctx,
             final String subjectDID,
+            final String issuerDID,
             final String credentialType,
             final List<SupportingDocument> supportingDocuments,
             final String credentialSubjectHash,
-            final String signatureValue) {
+            final String proofJson) {
 
-        // Create a unique credential ID
-        String credentialId = "credential:" + credentialType + ":" + subjectDID;
+        try {
+            // Deserialize proof JSON
+            ObjectMapper mapper = new ObjectMapper();
+            ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-        // Verify that the subject DID exist
-        if (!DIDExists(ctx, subjectDID)) {
-            throw new ChaincodeException("Subject DID does not exist", SLUDIErrors.DID_NOT_FOUND.toString());
+            // Verify that the subject DID exist
+            if (!DIDExists(ctx, subjectDID)) {
+                throw new ChaincodeException(
+                        "Subject DID does not exist",
+                        SLUDIErrors.DID_NOT_FOUND.toString()
+                );
+            }
+
+            // Create credential ID
+            String credentialId = "credential:" + credentialType + ":" + subjectDID;
+
+            // Context and type
+            List<String> context = List.of(
+                    "https://www.w3.org/2018/credentials/v1",
+                    "https://sludi.gov.lk/contexts/identity/v1"
+            );
+
+            List<String> type = List.of(credentialType);
+
+            // Current time and transaction info
+            String nowTime = getNowTime(ctx);
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
+
+            // Expiration date (25 years from now)
+            String expirationDate = getExpirationDate(nowTime, 25);
+
+            // Create credential
+            VerifiableCredential credential = new VerifiableCredential(
+                    context,
+                    credentialId,
+                    type,
+                    issuerDID,
+                    nowTime,
+                    expirationDate,
+                    subjectDID,
+                    credentialSubjectHash,
+                    "active",
+                    proof,
+                    nowTime,
+                    nowTime,
+                    txId,
+                    blockNumber
+            );
+
+            if (supportingDocuments != null) {
+                credential.setSupportingDocuments(supportingDocuments);
+            }
+
+            return putCredential(ctx, credential);
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to issue credential: " + e.getMessage(),
+                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString()
+            );
         }
-
-        // Create context
-        List<String> context = new ArrayList<>();
-        context.add("https://www.w3.org/2018/credentials/v1");
-        context.add("https://sludi.gov.lk/contexts/identity/v1");
-
-        // Create type
-        List<String> type = new ArrayList<>();
-        type.add(credentialType);
-
-        // Get current time
-        String nowTime = getNowTime(ctx);
-
-        // Get issuer info from Fabric identity
-        String issuerMSP = ctx.getClientIdentity().getMSPID();
-        String issuerDID = "did:sludi:" + issuerMSP.toLowerCase();
-
-        // Create proof
-        ProofData proof = new ProofData(
-                PROOF_TYPE,
-                nowTime,
-                issuerDID + "#key-1",
-                signatureValue
-        );
-
-        // Get transaction ID and block number
-        String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
-
-        // Expiration date (25 years from now)
-        String expirationDate = getExpirationDate(nowTime, 25);
-
-        // Create credential
-        VerifiableCredential credential = new VerifiableCredential(
-                context,
-                credentialId,
-                type,
-                issuerDID,
-                nowTime,
-                expirationDate,
-                subjectDID,
-                credentialSubjectHash,
-                "active",
-                proof,
-                nowTime,
-                nowTime,
-                txId,
-                blockNumber
-        );
-
-        if (supportingDocuments != null) {
-            credential.setSupportingDocuments(supportingDocuments);
-        }
-
-        return putCredential(ctx, credential);
     }
 
     /**
@@ -661,38 +655,6 @@ public final class SLUDIContract implements ContractInterface {
 
         String logJson = genson.serialize(log);
         ctx.getStub().putStringState("AUTH_LOG_" + logId, logJson);
-    }
-
-    /**
-     * Generate Ed25519 signature
-     */
-    private String generateSignature(String data, PrivateKey privateKey) {
-        try {
-            Signature signature = Signature.getInstance(SIGNATURE_ALGORITHM);
-            signature.initSign(privateKey);
-            signature.update(data.getBytes(StandardCharsets.UTF_8));
-
-            byte[] signatureBytes = signature.sign();
-            return Base64.getEncoder().encodeToString(signatureBytes);
-        } catch (Exception e) {
-            throw new RuntimeException("Error generating Ed25519 signature", e);
-        }
-    }
-
-    /**
-     * Verify Ed25519 signature
-     */
-    public boolean verifySignature(String data, String signatureValue, PublicKey publicKey) {
-        try {
-            Signature signature = Signature.getInstance(SIGNATURE_ALGORITHM);
-            signature.initVerify(publicKey);
-            signature.update(data.getBytes(StandardCharsets.UTF_8));
-
-            byte[] signatureBytes = Base64.getDecoder().decode(signatureValue);
-            return signature.verify(signatureBytes);
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /**
