@@ -32,6 +32,9 @@ public class SystemStats {
     private int revokedCredentials;
 
     @Property
+    private long blockHeight;
+
+    @Property
     private String lastUpdated;
 
     public SystemStats() {

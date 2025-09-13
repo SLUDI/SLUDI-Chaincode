@@ -134,6 +134,11 @@ public final class SLUDIContract implements ContractInterface {
             final String proofJson) {
 
         try {
+
+            if (DIDExists(ctx, didId)) {
+                throw new ChaincodeException("DID already exists: ", SLUDIErrors.DID_ALREADY_EXISTS.toString());
+            }
+
             // Deserialize proof JSON
             ObjectMapper mapper = new ObjectMapper();
             ProofData proof = mapper.readValue(proofJson, ProofData.class);
@@ -565,6 +570,7 @@ public final class SLUDIContract implements ContractInterface {
         int totalCredentials = 0;
         int activeCredentials = 0;
         int revokedCredentials = 0;
+        long blockHeight = 0;
 
         // Count DIDs
         QueryResultsIterator<KeyValue> didResults = stub.getStateByRange("DID_", "DID_~");
@@ -588,8 +594,10 @@ public final class SLUDIContract implements ContractInterface {
             }
         }
 
+        blockHeight = getCurrentBlockHeight(ctx.getStub()) ;
+
         SystemStats stats = new SystemStats(totalDIDs, activeDIDs, totalCredentials,
-                activeCredentials, revokedCredentials,
+                activeCredentials, revokedCredentials, blockHeight,
                 Instant.now().toString());
 
         return genson.serialize(stats);
@@ -734,13 +742,29 @@ public final class SLUDIContract implements ContractInterface {
      * @return the current block height
      */
     private long getBlockHeight(ChaincodeStub stub) {
+        String key = "\u0000BLOCK_HEIGHT\u0000";
+        String blockHeightStr = stub.getStringState(key);
+        long blockHeight;
+
+        if (blockHeightStr == null || blockHeightStr.isEmpty()) {
+            blockHeight = 0L; // initial value
+        } else {
+            blockHeight = Long.parseLong(blockHeightStr);
+        }
+
+        // Increment and store back
+        long newHeight = blockHeight + 1;
+        stub.putStringState(key, String.valueOf(newHeight));
+
+        return blockHeight; // return current height before increment
+    }
+
+    private long getCurrentBlockHeight(ChaincodeStub stub) {
         String blockHeightStr = stub.getStringState("\u0000BLOCK_HEIGHT\u0000");
         if (blockHeightStr == null || blockHeightStr.isEmpty()) {
-            // Initialize the block height if it doesn't exist
-            long initialHeight = 0L;
-            stub.putStringState("\u0000BLOCK_HEIGHT\u0000", String.valueOf(initialHeight));
-            return initialHeight;
+            return 0L; // no blocks yet
         }
         return Long.parseLong(blockHeightStr);
     }
+
 }
