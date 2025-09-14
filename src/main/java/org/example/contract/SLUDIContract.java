@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.security.MessageDigest;
 
@@ -193,7 +194,7 @@ public final class SLUDIContract implements ContractInterface {
      * @param subjectDID DID of the credential subject
      * @param issuerDID DID of issue org
      * @param credentialType type of credential (NIC, Passport, etc.)
-     * @param supportingDocuments List of hash values supportingDocuments
+     * @param supportingDocumentsJson List of hash values supportingDocuments
      * @param credentialSubjectHash hash value of credentialSubject
      * @param proofJson Proof of Data
      * @return the issued verifiable credential
@@ -204,7 +205,7 @@ public final class SLUDIContract implements ContractInterface {
             final String subjectDID,
             final String issuerDID,
             final String credentialType,
-            final List<SupportingDocument> supportingDocuments,
+            final String supportingDocumentsJson,
             final String credentialSubjectHash,
             final String proofJson) {
 
@@ -213,6 +214,10 @@ public final class SLUDIContract implements ContractInterface {
             ObjectMapper mapper = new ObjectMapper();
             ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
+            List<SupportingDocument> supportingDocuments = null;
+            supportingDocuments = Arrays.asList(
+                    mapper.readValue(supportingDocumentsJson, SupportingDocument[].class)
+            );
             // Verify that the subject DID exist
             if (!DIDExists(ctx, subjectDID)) {
                 throw new ChaincodeException(

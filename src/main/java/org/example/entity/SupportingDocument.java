@@ -2,9 +2,13 @@ package org.example.entity;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.Setter;
 import org.hyperledger.fabric.contract.annotation.DataType;
 import org.hyperledger.fabric.contract.annotation.Property;
 
+@Getter
+@Setter
 @DataType()
 @AllArgsConstructor
 @JsonPropertyOrder({ "name", "ipfsCid", "fileType" })
