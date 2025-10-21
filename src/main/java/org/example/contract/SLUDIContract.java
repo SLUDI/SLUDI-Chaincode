@@ -51,6 +51,7 @@ public final class SLUDIContract implements ContractInterface {
     private enum SLUDIErrors {
         DID_NOT_FOUND,
         DID_ALREADY_EXISTS,
+        DELETE_FAILED,
         CREDENTIAL_NOT_FOUND,
         CREDENTIAL_ALREADY_EXISTS,
         INVALID_DATA,
@@ -186,6 +187,44 @@ public final class SLUDIContract implements ContractInterface {
             );
         }
     }
+
+    /**
+     * Delete an existing DID document
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier to delete
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String DeleteDID(final Context ctx, final String didId) {
+        try {
+            // Check if DID exist
+            if (!DIDExists(ctx, didId)) {
+                throw new ChaincodeException(
+                        "DID not found: " + didId,
+                        SLUDIErrors.DID_NOT_FOUND.toString()
+                );
+            }
+
+            // Delete DID from ledger
+            ctx.getStub().delState(didId);
+
+            // Record transaction info
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
+
+            return String.format(
+                    "DID %s deleted successfully. TxID: %s, Block: %d",
+                    didId, txId, blockNumber
+            );
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to delete DID: " + e.getMessage(),
+                    SLUDIErrors.DELETE_FAILED.toString()
+            );
+        }
+    }
+
 
     /**
      * Issue a verifiable credential
