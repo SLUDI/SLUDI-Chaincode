@@ -6,12 +6,11 @@ package org.example.contract;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.Timestamp;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
 import java.security.MessageDigest;
 
 import org.example.entity.*;
@@ -672,6 +671,182 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
+    * Register Organization User
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RegisterOrganizationUser(Context ctx, String userJson) {
+        Map<String, Object> userData = genson.deserialize(userJson, Map.class);
+        String fabricUserId = (String) userData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        if (userExists(ctx, fabricUserId)) {
+            throw new ChaincodeException("User already exists: " + fabricUserId);
+        }
+
+        userData.put("createdAt", nowTime);
+        userData.put("updatedAt", nowTime);
+        userData.put("status", "ACTIVE");
+        userData.put("version", 1);
+
+        String json = genson.serialize(userData);
+        ctx.getStub().putState(getUserKey(fabricUserId), json.getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User registered successfully");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Update User Role
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String UpdateUserRole(Context ctx, String updateJson) {
+        Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
+        String fabricUserId = (String) updateData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("roleCode", updateData.get("newRoleCode"));
+        user.put("permissions", updateData.get("newPermissions"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User role updated successfully");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Update User Permissions
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public void UpdateUserPermissions(Context ctx, String updateJson) {
+        Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
+        String fabricUserId = (String) updateData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("permissions", updateData.get("permissions"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+    * Revoke User Access
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RevokeUserAccess(Context ctx, String revokeJson) {
+        Map<String, Object> revokeData = genson.deserialize(revokeJson, Map.class);
+        String fabricUserId = (String) revokeData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("status", "REVOKED");
+        user.put("revokedAt", nowTime);
+        user.put("revokeReason", revokeData.get("reason"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User access revoked");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Restore User Access
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RestoreUserAccess(Context ctx, String restoreJson) {
+        Map<String, Object> restoreData = genson.deserialize(restoreJson, Map.class);
+        String fabricUserId = (String) restoreData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("status", "ACTIVE");
+        user.put("restoredAt", nowTime);
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User access restored");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Read / Query Users
+    */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String ReadOrganizationUser(Context ctx, String fabricUserId) {
+        byte[] data = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (data == null || data.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetAllOrganizationUsers(Context ctx) {
+        QueryResultsIterator<KeyValue> results =
+                ctx.getStub().getStateByRange("USER_", "USER_z");
+        List<Map<String, Object>> users = new ArrayList<>();
+        for (KeyValue kv : results) {
+            Map<String, Object> user = genson.deserialize(kv.getStringValue(), Map.class);
+            users.add(user);
+        }
+        return genson.serialize(users);
+    }
+
+    /**
      * Store DID document on the ledger
      */
     private DIDDocument putDID(final Context ctx, final DIDDocument didDoc) {
@@ -809,6 +984,15 @@ public final class SLUDIContract implements ContractInterface {
             return 0L; // no blocks yet
         }
         return Long.parseLong(blockHeightStr);
+    }
+
+    private String getUserKey(String fabricUserId) {
+        return "USER_" + fabricUserId;
+    }
+
+    private boolean userExists(Context ctx, String fabricUserId) {
+        byte[] data = ctx.getStub().getState(getUserKey(fabricUserId));
+        return data != null && data.length > 0;
     }
 
 }
