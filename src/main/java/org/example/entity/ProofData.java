@@ -16,7 +16,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 @DataType()
 @AllArgsConstructor
 @JsonPropertyOrder({
-        "proofType", "created", "creator", "signatureValue"
+        "proofType", "created", "creator", "issuerDid", "signatureValue"
 })
 public class ProofData {
 
@@ -28,6 +28,9 @@ public class ProofData {
 
     @Property
     private String creator;
+
+    @Property
+    private String issuerDid;
 
     @Property
     private String signatureValue;

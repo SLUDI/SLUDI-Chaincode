@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+
+# IntelliJ
+.idea/
+*.iml
+
+# Logs
+*.log
+
+# Built archives
+*.jar
+*.war
+
+# Gradle wrapper
+gradle-wrapper.jar
+
+# Properties
+gradle.properties

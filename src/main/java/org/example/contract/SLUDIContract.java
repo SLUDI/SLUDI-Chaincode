@@ -3,16 +3,14 @@
  */
 package org.example.contract;
 
-import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.Timestamp;
+
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 import java.security.MessageDigest;
 
 import org.example.entity.*;
@@ -52,6 +50,7 @@ public final class SLUDIContract implements ContractInterface {
     private enum SLUDIErrors {
         DID_NOT_FOUND,
         DID_ALREADY_EXISTS,
+        DELETE_FAILED,
         CREDENTIAL_NOT_FOUND,
         CREDENTIAL_ALREADY_EXISTS,
         INVALID_DATA,
@@ -69,7 +68,10 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Initial DID version
      */
-    String initialDIDVersion = "1.0";
+    private final String initialDIDVersion = "1.0";
+
+    private static final String SIGNATURE_ALGORITHM = "Ed25519";
+    private static final String PROOF_TYPE = "Ed25519Signature2018";
 
     /**
      * Initialize the ledger with default government issuer DID
@@ -82,8 +84,8 @@ public final class SLUDIContract implements ContractInterface {
         String timestamp = "2025-01-01T00:00:00.000Z";
 
         // Create Government Issuer DID
-        List<PublicKey> govPublicKeys = new ArrayList<>();
-        govPublicKeys.add(new PublicKey("did:sludi:government789#key-1",
+        List<PublicKeys> govPublicKeys = new ArrayList<>();
+        govPublicKeys.add(new PublicKeys("did:sludi:government789#key-1",
                 "Ed25519VerificationKey2018",
                 "did:sludi:government789",
                 "H3C2AVvLMv6gmMNam3uVAjZpfkcJCwDwnZn6z3wXmqPV"));
@@ -99,6 +101,7 @@ public final class SLUDIContract implements ContractInterface {
         ProofData govProof = new ProofData("Ed25519Signature2018",
                 timestamp,
                 "did:sludi:government789#key-1",
+                "did:sludi:government789",
                 "eyJhbGciOiJFZERTQSIsImI2NCI6ZmFsc2UsImNyaXQiOlsiYjY0Il19...");
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
@@ -120,218 +123,192 @@ public final class SLUDIContract implements ContractInterface {
      * Register a new citizen with DID creation
      *
      * @param ctx the transaction context
-     * @param registration the citizen registration data
+     * @param didId the DID of citizen
+     * @param createTime the Creation time
+     * @param proofJson the Proof of Data
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public DIDDocument RegisterCitizen(final Context ctx, final CitizenRegistration registration) {
+    public DIDDocument CreateDID(
+            final Context ctx,
+            final String didId,
+            final String createTime,
+            final String proofJson) {
 
-        // Get current time in ISO 8601 format
-        String nowTime = getNowTime(ctx);
+        try {
 
-        // Get transaction ID and block number
-        String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
+            if (DIDExists(ctx, didId)) {
+                throw new ChaincodeException("DID already exists: ", SLUDIErrors.DID_ALREADY_EXISTS.toString());
+            }
 
-        String didId = "did:sludi:" + registration.getNic();
+            // Deserialize proof JSON
+            ObjectMapper mapper = new ObjectMapper();
+            ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-        if (DIDExists(ctx, didId)) {
-            String errorMessage = String.format("DID %s already exists", didId);
-            System.out.println(errorMessage);
-            throw new ChaincodeException(errorMessage, SLUDIErrors.DID_ALREADY_EXISTS.toString());
+            // Get current time
+            String nowTime = getNowTime(ctx);
+
+            // Transaction info
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
+
+            // Authentication
+            List<String> authentication = new ArrayList<>();
+            authentication.add(didId + "#key-1");
+
+            // Services
+            List<Services> services = new ArrayList<>();
+            services.add(new Services(
+                    didId + "#credential-repository",
+                    "CredentialRepositoryService",
+                    "https://sludi.gov.lk/credentials"
+            ));
+
+            // Create DID document
+            DIDDocument didDoc = new DIDDocument(
+                    didId,
+                    initialDIDVersion,
+                    createTime,
+                    nowTime,
+                    authentication,
+                    services,
+                    "active",
+                    proof,
+                    txId,
+                    blockNumber
+            );
+
+            return putDID(ctx, didDoc);
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to create DID: " + e.getMessage(),
+                    SLUDIErrors.INVALID_INPUT.toString()
+            );
         }
-
-        // Validate NIC format (basic validation)
-        if (registration.getNic() == null || registration.getNic().length() != 12) {
-            throw new ChaincodeException("Invalid NIC format", SLUDIErrors.INVALID_DATA.toString());
-        }
-
-        // Create authentication
-        List<String> authentication = new ArrayList<>();
-        authentication.add(didId + "#key-1");
-
-        // Create services
-        List<Services> services = new ArrayList<>();
-        services.add(new Services(didId + "#credential-repository",
-                "CredentialRepositoryService",
-                "https://sludi.gov.lk/credentials"));
-
-        // Create proof
-        ProofData proof = new ProofData("Ed25519Signature2018",
-                nowTime,
-                "did:sludi:government789#key-1",
-                generateSignature(didId + registration.getFullName() + registration.getNic()));
-
-        DIDDocument didDoc = new DIDDocument(didId,
-                initialDIDVersion,
-                nowTime,
-                nowTime,
-                authentication,
-                services,
-                "active",
-                proof,
-                txId,
-                blockNumber);
-
-        return putDID(ctx, didDoc);
     }
 
     /**
-     * Issue a verifiable credential to a citizen
+     * Delete an existing DID document
+     *
+     * @param ctx the transaction context
+     * @param didId the DID identifier to delete
+     */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String DeleteDID(final Context ctx, final String didId) {
+        try {
+            // Check if DID exist
+            if (!DIDExists(ctx, didId)) {
+                throw new ChaincodeException(
+                        "DID not found: " + didId,
+                        SLUDIErrors.DID_NOT_FOUND.toString()
+                );
+            }
+
+            // Delete DID from ledger
+            ctx.getStub().delState(didId);
+
+            // Record transaction info
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
+
+            return String.format(
+                    "DID %s deleted successfully. TxID: %s, Block: %d",
+                    didId, txId, blockNumber
+            );
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to delete DID: " + e.getMessage(),
+                    SLUDIErrors.DELETE_FAILED.toString()
+            );
+        }
+    }
+
+
+    /**
+     * Issue a verifiable credential
      *
      * @param ctx the transaction context
      * @param subjectDID DID of the credential subject
+     * @param issuerDID DID of issue org
      * @param credentialType type of credential (NIC, Passport, etc.)
-     * @param fullName citizen's full name
-     * @param nic National Identity Card number
-     * @param dateOfBirth date of birth
-     * @param citizenship citizenship status
-     * @param fingerprintHash hash of fingerprint biometric
-     * @param faceImageHash hash of face image biometric
-     * @param street address street
-     * @param city address city
-     * @param state address province
-     * @param postalCode address postal code
-     * @param country address country
-     * @param district address district
-     * @param divisionalSecretariat address divisional secretariat
-     * @param gramaNiladhariDivision address grama niladhari division
+     * @param supportingDocumentsJson List of hash values supportingDocuments
+     * @param credentialSubjectHash hash value of credentialSubject
+     * @param proofJson Proof of Data
      * @return the issued verifiable credential
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public VerifiableCredential IssueCredentialNationalID(final Context ctx, final String subjectDID, final String credentialType,
-                                                final String fullName, final String nic,
-                                                final String dateOfBirth, final String citizenship, final String gender, final String nationality,
-                                                final String fingerprintHash, final String faceImageHash,
-                                                final String street, final String city,
-                                                final String state, final String postalCode, final String country,
-                                                          final String district, final String divisionalSecretariat,
-                                                          final String gramaNiladhariDivision) {
+    public VerifiableCredential IssueCredential(
+            final Context ctx,
+            final String credentialId,
+            final String subjectDID,
+            final String issuerDID,
+            final String credentialType,
+            final String supportingDocumentsJson,
+            final String credentialSubjectHash,
+            final String expirationDate,
+            final String proofJson) {
 
-        // Create a unique credential ID
-        String credentialId = "credential:" + credentialType + ":" + subjectDID;
+        try {
+            // Deserialize proof JSON
+            ObjectMapper mapper = new ObjectMapper();
+            ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-        // Verify that the subject DID exist
-        if (!DIDExists(ctx, subjectDID)) {
-            throw new ChaincodeException("Subject DID does not exist", SLUDIErrors.DID_NOT_FOUND.toString());
-        }
-
-        // Create context
-        List<String> context = new ArrayList<>();
-        context.add("https://www.w3.org/2018/credentials/v1");
-        context.add("https://sludi.gov.lk/contexts/identity/v1");
-
-        // Create type
-        List<String> type = new ArrayList<>();
-        type.add(credentialType);
-
-        // Create biometric hashes
-        BiometricHashes bioHashes = new BiometricHashes(fingerprintHash, faceImageHash);
-
-        // Create address
-        Address address = new Address(street, city, district, postalCode, divisionalSecretariat,
-                gramaNiladhariDivision, state, country);
-
-        // Create credential subject
-        CredentialSubject subject = new CredentialSubject();
-        subject.setId(subjectDID);
-        subject.setNic(nic);
-        subject.setFullName(fullName);
-        subject.setDateOfBirth(dateOfBirth);
-        subject.setCitizenship(citizenship);
-        subject.setGender(gender);
-        subject.setNationality(nationality);
-        subject.setBiometricHashes(bioHashes);
-        subject.setAddress(address);
-
-        // Get current time
-        String nowTime = getNowTime(ctx);
-
-        // Create proof
-        ProofData proof = new ProofData("Ed25519Signature2018",
-                nowTime,
-                "did:sludi:government789#key-1",
-                generateSignature(credentialId + subjectDID + nic));
-
-        // Get transaction ID and block number
-        String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
-
-        // Get expiration date (25 years from now)
-        String expirationDate = getExpirationDate(nowTime, 25);
-
-        // Create credential
-        VerifiableCredential credential = new VerifiableCredential(context,
-                credentialId,
-                type,
-                "did:sludi:government789",
-                nowTime,
-                expirationDate,
-                subject,
-                "active",
-                proof,
-                nowTime,
-                nowTime,
-                txId,
-                blockNumber);
-
-        return putCredential(ctx, credential);
-    }
-
-    /**
-     * Verify a citizen's identity using their DID and biometric hashes
-     *
-     * @param ctx the transaction context
-     * @param userDID the DID to verify
-     * @param verifierDID the DID of the entity performing verification
-     * @param authType type of authentication
-     * @param providedFingerprintHash provided fingerprint hash for verification
-     * @param providedFaceImageHash provided face image hash for verification
-     * @return authentication result
-     */
-    @Transaction(intent = Transaction.TYPE.SUBMIT)
-    public String VerifyCitizen(final Context ctx, final String userDID, final String verifierDID,
-                                final String authType, final String providedFingerprintHash,
-                                final String providedFaceImageHash) {
-
-        // Check if DID exist
-        if (!DIDExists(ctx, userDID)) {
-            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not found");
-            throw new ChaincodeException("DID not found", SLUDIErrors.DID_NOT_FOUND.toString());
-        }
-
-        // Get DID document
-        DIDDocument didDoc = ReadDID(ctx, userDID);
-        if (!"active".equals(didDoc.getStatus())) {
-            logAuthentication(ctx, userDID, verifierDID, authType, "failed", "DID not active");
-            throw new ChaincodeException("DID not active", SLUDIErrors.VERIFICATION_FAILED.toString());
-        }
-
-        // Find and verify credentials
-        String credentialsJson = GetCredentialsByDID(ctx, userDID);
-        List<VerifiableCredential> userCredentials = genson.deserialize(
-                credentialsJson,
-                new com.owlike.genson.GenericType<List<VerifiableCredential>>() {}
-        );
-        boolean verified = false;
-
-        for (VerifiableCredential credential : userCredentials) {
-            if ("active".equals(credential.getStatus())) {
-                BiometricHashes storedHashes = credential.getCredentialSubject().getBiometricHashes();
-
-                if (storedHashes.getFingerprintHash().equals(providedFingerprintHash) &&
-                        storedHashes.getFaceImageHash().equals(providedFaceImageHash)) {
-                    verified = true;
-                    break;
-                }
+            List<SupportingDocument> supportingDocuments = null;
+            supportingDocuments = Arrays.asList(
+                    mapper.readValue(supportingDocumentsJson, SupportingDocument[].class)
+            );
+            // Verify that the subject DID exist
+            if (!DIDExists(ctx, subjectDID)) {
+                throw new ChaincodeException(
+                        "Subject DID does not exist",
+                        SLUDIErrors.DID_NOT_FOUND.toString()
+                );
             }
+
+            // Context and type
+            List<String> context = List.of(
+                    "https://www.w3.org/2018/credentials/v1",
+                    "https://sludi.gov.lk/contexts/identity/v1"
+            );
+
+            List<String> type = List.of(credentialType);
+
+            // Current time and transaction info
+            String nowTime = getNowTime(ctx);
+            String txId = ctx.getStub().getTxId();
+            long blockNumber = getBlockHeight(ctx.getStub());
+
+            // Create credential
+            VerifiableCredential credential = new VerifiableCredential(
+                    context,
+                    credentialId,
+                    type,
+                    issuerDID,
+                    nowTime,
+                    expirationDate,
+                    subjectDID,
+                    credentialSubjectHash,
+                    "active",
+                    proof,
+                    nowTime,
+                    nowTime,
+                    txId,
+                    blockNumber
+            );
+
+            if (supportingDocuments != null) {
+                credential.setSupportingDocuments(supportingDocuments);
+            }
+
+            return putCredential(ctx, credential);
+
+        } catch (Exception e) {
+            throw new ChaincodeException(
+                    "Failed to issue credential: " + e.getMessage(),
+                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString()
+            );
         }
-
-        String result = verified ? "success" : "failed";
-        String reason = verified ? "Biometric verification successful" : "Biometric verification failed";
-
-        logAuthentication(ctx, userDID, verifierDID, authType, result, reason);
-
-        return result;
     }
 
     /**
@@ -342,7 +319,9 @@ public final class SLUDIContract implements ContractInterface {
      * @return the DID document
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public DIDDocument ReadDID(final Context ctx, final String didId) {
+    public DIDDocument ReadDID(
+            final Context ctx,
+            final String didId) {
         String didJSON = ctx.getStub().getStringState("DID_" + didId);
 
         if (didJSON == null || didJSON.isEmpty()) {
@@ -351,75 +330,6 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         return genson.deserialize(didJSON, DIDDocument.class);
-    }
-
-    /**
-     * Read a verifiable credential from the ledger
-     * * @param ctx the transaction context
-     * @param credentialId the credential identifier
-     * @param subjectDID the DID of the credential subject
-     */
-    @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public VerifiableCredential ReadCredentialWithDID(final Context ctx, final String credentialId, final String subjectDID) {
-        // Input validation
-        if (credentialId == null || credentialId.trim().isEmpty()) {
-            throw new ChaincodeException("Credential ID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
-        }
-        if (subjectDID == null || subjectDID.trim().isEmpty()) {
-            throw new ChaincodeException("Subject DID cannot be null or empty", SLUDIErrors.INVALID_INPUT.toString());
-        }
-
-        // Read credential from state
-        String credentialJSON = ctx.getStub().getStringState("CREDENTIAL_" + credentialId);
-        if (credentialJSON == null || credentialJSON.isEmpty()) {
-            String errorMessage = String.format("Credential %s does not exist", credentialId);
-            throw new ChaincodeException(errorMessage, SLUDIErrors.CREDENTIAL_NOT_FOUND.toString());
-        }
-
-        // Deserialize and validate credential
-        VerifiableCredential credential;
-        try {
-            credential = genson.deserialize(credentialJSON, VerifiableCredential.class);
-        } catch (Exception e) {
-            throw new ChaincodeException("Failed to deserialize credential", SLUDIErrors.DESERIALIZATION_ERROR.toString());
-        }
-
-        // Validate subject DID match
-        if (credential.getCredentialSubject() == null ||
-                !subjectDID.equals(credential.getCredentialSubject().getId())) {
-            throw new ChaincodeException(
-                    String.format("Credential %s does not belong to subject DID %s", credentialId, subjectDID),
-                    SLUDIErrors.UNAUTHORIZED_ACCESS.toString()
-            );
-        }
-
-        // Check if credential is active
-        if (!"active".equals(credential.getStatus())) {
-            throw new ChaincodeException(
-                    String.format("Credential %s is not active. Current status: %s", credentialId, credential.getStatus()),
-                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString()
-            );
-        }
-
-        // Check if credential has expired
-        try {
-            if (credential.getExpirationDate() != null) {
-                Instant expirationDate = Instant.parse(credential.getExpirationDate());
-                if (Instant.now().isAfter(expirationDate)) {
-                    throw new ChaincodeException(
-                            String.format("Credential %s has expired on %s", credentialId, credential.getExpirationDate()),
-                            SLUDIErrors.CREDENTIAL_EXPIRED.toString()
-                    );
-                }
-            }
-        } catch (DateTimeParseException e) {
-            throw new ChaincodeException(
-                    "Invalid expiration date format",
-                    SLUDIErrors.INVALID_DATE_FORMAT.toString()
-            );
-        }
-
-        return credential;
     }
 
     /**
@@ -481,7 +391,10 @@ public final class SLUDIContract implements ContractInterface {
      * @return list of credentials
      */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
-    public String GetCredentialsByDID(final Context ctx, final String subjectDID) {
+    public String GetCredentialsByDID(
+            final Context ctx,
+            final String subjectDID) {
+
         ChaincodeStub stub = ctx.getStub();
         List<VerifiableCredential> credentials = new ArrayList<>();
 
@@ -491,9 +404,7 @@ public final class SLUDIContract implements ContractInterface {
             try {
                 VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
 
-                if (credential != null &&
-                        credential.getCredentialSubject() != null &&
-                        subjectDID.equals(credential.getCredentialSubject().getId())) {
+                if (credential != null && subjectDID.equals(credential.getSubjectDID())) {
                     credentials.add(credential);
                 }
             } catch (Exception e) {
@@ -610,10 +521,10 @@ public final class SLUDIContract implements ContractInterface {
 
         // Update public key if provided
         if (newPublicKeyBase58 != null && !newPublicKeyBase58.isEmpty()) {
-            List<PublicKey> publicKeys = didDoc.getPublicKey();
+            List<PublicKeys> publicKeys = didDoc.getPublicKeys();
             if (publicKeys == null) {
                 publicKeys = new ArrayList<>();
-                didDoc.setPublicKey(publicKeys);
+                didDoc.setPublicKeys(publicKeys);
             }
 
             if (!publicKeys.isEmpty()) {
@@ -698,6 +609,7 @@ public final class SLUDIContract implements ContractInterface {
         int totalCredentials = 0;
         int activeCredentials = 0;
         int revokedCredentials = 0;
+        long blockHeight = 0;
 
         // Count DIDs
         QueryResultsIterator<KeyValue> didResults = stub.getStateByRange("DID_", "DID_~");
@@ -721,8 +633,10 @@ public final class SLUDIContract implements ContractInterface {
             }
         }
 
+        blockHeight = getCurrentBlockHeight(ctx.getStub()) ;
+
         SystemStats stats = new SystemStats(totalDIDs, activeDIDs, totalCredentials,
-                activeCredentials, revokedCredentials,
+                activeCredentials, revokedCredentials, blockHeight,
                 Instant.now().toString());
 
         return genson.serialize(stats);
@@ -750,6 +664,182 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         return genson.serialize(logs);
+    }
+
+    /**
+    * Register Organization User
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RegisterOrganizationUser(Context ctx, String userJson) {
+        Map<String, Object> userData = genson.deserialize(userJson, Map.class);
+        String fabricUserId = (String) userData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        if (userExists(ctx, fabricUserId)) {
+            throw new ChaincodeException("User already exists: " + fabricUserId);
+        }
+
+        userData.put("createdAt", nowTime);
+        userData.put("updatedAt", nowTime);
+        userData.put("status", "ACTIVE");
+        userData.put("version", 1);
+
+        String json = genson.serialize(userData);
+        ctx.getStub().putState(getUserKey(fabricUserId), json.getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User registered successfully");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Update User Role
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String UpdateUserRole(Context ctx, String updateJson) {
+        Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
+        String fabricUserId = (String) updateData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("roleCode", updateData.get("newRoleCode"));
+        user.put("permissions", updateData.get("newPermissions"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User role updated successfully");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Update User Permissions
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public void UpdateUserPermissions(Context ctx, String updateJson) {
+        Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
+        String fabricUserId = (String) updateData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("permissions", updateData.get("permissions"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+    * Revoke User Access
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RevokeUserAccess(Context ctx, String revokeJson) {
+        Map<String, Object> revokeData = genson.deserialize(revokeJson, Map.class);
+        String fabricUserId = (String) revokeData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("status", "REVOKED");
+        user.put("revokedAt", nowTime);
+        user.put("revokeReason", revokeData.get("reason"));
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User access revoked");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Restore User Access
+    */
+    @Transaction(intent = Transaction.TYPE.SUBMIT)
+    public String RestoreUserAccess(Context ctx, String restoreJson) {
+        Map<String, Object> restoreData = genson.deserialize(restoreJson, Map.class);
+        String fabricUserId = (String) restoreData.get("fabricUserId");
+
+        // Get current time
+        String nowTime = getNowTime(ctx);
+
+        byte[] userBytes = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (userBytes == null || userBytes.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+
+        Map<String, Object> user = genson.deserialize(new String(userBytes), Map.class);
+        user.put("status", "ACTIVE");
+        user.put("restoredAt", nowTime);
+        user.put("updatedAt", nowTime);
+        user.put("version", ((Number) user.get("version")).intValue() + 1);
+
+        ctx.getStub().putState(getUserKey(fabricUserId),
+                genson.serialize(user).getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("txId", ctx.getStub().getTxId());
+        response.put("message", "User access restored");
+
+        return genson.serialize(response);
+    }
+
+    /**
+    * Read / Query Users
+    */
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String ReadOrganizationUser(Context ctx, String fabricUserId) {
+        byte[] data = ctx.getStub().getState(getUserKey(fabricUserId));
+        if (data == null || data.length == 0) {
+            throw new ChaincodeException("User not found: " + fabricUserId);
+        }
+        return new String(data, StandardCharsets.UTF_8);
+    }
+
+    @Transaction(intent = Transaction.TYPE.EVALUATE)
+    public String GetAllOrganizationUsers(Context ctx) {
+        QueryResultsIterator<KeyValue> results =
+                ctx.getStub().getStateByRange("USER_", "USER_z");
+        List<Map<String, Object>> users = new ArrayList<>();
+        for (KeyValue kv : results) {
+            Map<String, Object> user = genson.deserialize(kv.getStringValue(), Map.class);
+            users.add(user);
+        }
+        return genson.serialize(users);
     }
 
     /**
@@ -785,17 +875,9 @@ public final class SLUDIContract implements ContractInterface {
         log.setAuthType(authType);
         log.setResult(result);
         log.setChallengeHash(generateHash(userDID + verifierDID + System.currentTimeMillis()));
-        log.setResponseSignature(generateSignature(result + reason));
 
         String logJson = genson.serialize(log);
         ctx.getStub().putStringState("AUTH_LOG_" + logId, logJson);
-    }
-
-    /**
-     * Generate a simple signature (for demo purposes - in production use proper cryptographic signing)
-     */
-    private String generateSignature(final String data) {
-        return "sig_" + generateHash(data);
     }
 
     /**
@@ -875,13 +957,38 @@ public final class SLUDIContract implements ContractInterface {
      * @return the current block height
      */
     private long getBlockHeight(ChaincodeStub stub) {
+        String key = "\u0000BLOCK_HEIGHT\u0000";
+        String blockHeightStr = stub.getStringState(key);
+        long blockHeight;
+
+        if (blockHeightStr == null || blockHeightStr.isEmpty()) {
+            blockHeight = 0L; // initial value
+        } else {
+            blockHeight = Long.parseLong(blockHeightStr);
+        }
+
+        // Increment and store back
+        long newHeight = blockHeight + 1;
+        stub.putStringState(key, String.valueOf(newHeight));
+
+        return blockHeight; // return current height before increment
+    }
+
+    private long getCurrentBlockHeight(ChaincodeStub stub) {
         String blockHeightStr = stub.getStringState("\u0000BLOCK_HEIGHT\u0000");
         if (blockHeightStr == null || blockHeightStr.isEmpty()) {
-            // Initialize the block height if it doesn't exist
-            long initialHeight = 0L;
-            stub.putStringState("\u0000BLOCK_HEIGHT\u0000", String.valueOf(initialHeight));
-            return initialHeight;
+            return 0L; // no blocks yet
         }
         return Long.parseLong(blockHeightStr);
     }
+
+    private String getUserKey(String fabricUserId) {
+        return "USER_" + fabricUserId;
+    }
+
+    private boolean userExists(Context ctx, String fabricUserId) {
+        byte[] data = ctx.getStub().getState(getUserKey(fabricUserId));
+        return data != null && data.length > 0;
+    }
+
 }

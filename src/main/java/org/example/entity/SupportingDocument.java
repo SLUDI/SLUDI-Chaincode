@@ -1,9 +1,6 @@
-/*
- * SPDX-License-Identifier: Apache-2.0
- */
-
 package org.example.entity;
 
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
@@ -14,21 +11,18 @@ import org.hyperledger.fabric.contract.annotation.Property;
 @Setter
 @DataType()
 @AllArgsConstructor
-public class PublicKey {
+@JsonPropertyOrder({ "name", "ipfsCid", "fileType" })
+public class SupportingDocument {
 
     @Property
-    private String id;
+    private String name;
 
     @Property
-    private String type;
+    private String ipfsCid;
 
     @Property
-    private String controller;
+    private String fileType;
 
-    @Property
-    private String publicKeyBase58;
-
-    public PublicKey() {
-        // Default constructor
-    }
+    public SupportingDocument() {}
 }
+
