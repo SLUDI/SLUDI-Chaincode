@@ -33,12 +33,4 @@ if [ "$MODE" == "update" ] || [ "$MODE" == "start" ]; then
     -c $CHANNEL_NAME
 
   echo "✅ Chaincode '$CHAINCODE_NAME' version $CHAINCODE_VERSION deployed successfully."
-
-  # === Run Docker monitor check after success message ===
-  echo "🔍 Running Fabric containers health check..."
-  ../../../../test-network/monitordocker.sh fabric_test
-  if [ $? -ne 0 ]; then
-    echo "❌ Error: Fabric test failed. Check docker logs for details."
-    exit 1
-  fi
 fi

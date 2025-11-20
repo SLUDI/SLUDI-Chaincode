@@ -33,7 +33,7 @@ public class VerifiableCredential {
     private String id;
 
     @Property
-    private List<String> credentialTypes = new ArrayList<>();
+    private String credentialType;
 
     @Property
     private String issuer;
@@ -91,16 +91,15 @@ public class VerifiableCredential {
     public VerifiableCredential() {
         // Default constructor for serialization
         this.context = new ArrayList<>();
-        this.credentialTypes = new ArrayList<>();
     }
 
-    public VerifiableCredential(List<String> context, String credentialId, List<String> type,
+    public VerifiableCredential(List<String> context, String credentialId, String type,
                                 String issuer, String issuanceDate, String expirationDate, String subjectDID,
                                 String credentialSubjectHash, String status, ProofData proof,
                                 String createdAt, String updatedAt, String txId, long blockNumber) {
         this.context = context != null ? context : new ArrayList<>();
         this.id = credentialId;
-        this.credentialTypes = type != null ? type : new ArrayList<>();
+        this.credentialType = type;
         this.issuer = issuer;
         this.issuanceDate = issuanceDate;
         this.expirationDate = expirationDate;
