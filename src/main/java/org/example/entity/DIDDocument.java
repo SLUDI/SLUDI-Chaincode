@@ -4,6 +4,7 @@
 
 package org.example.entity;
 
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
@@ -15,8 +16,12 @@ import java.util.List;
 
 @Getter
 @Setter
-@DataType()
 @AllArgsConstructor
+@DataType()
+@JsonPropertyOrder({
+        "id", "didVersion", "didCreated", "didUpdated", "publicKeys",
+        "authentication", "services", "status", "proof", "blockchainTxId", "blockNumber"
+})
 public class DIDDocument {
 
     @Property
@@ -60,8 +65,8 @@ public class DIDDocument {
     }
 
     public DIDDocument(String didId, String initialDIDVersion, String nowTime, String nowTime1,
-                       List<String> authentication, List<Services> services, String active,
-                       ProofData proof, String txId, long blockNumber) {
+            List<String> authentication, List<Services> services, String active,
+            ProofData proof, String txId, long blockNumber) {
         this.id = didId;
         this.didVersion = initialDIDVersion;
         this.didCreated = nowTime;
@@ -69,6 +74,23 @@ public class DIDDocument {
         this.authentication = authentication;
         this.services = services;
         this.status = active;
+        this.proof = proof;
+        this.blockchainTxId = txId;
+        this.blockNumber = blockNumber;
+        this.publicKeys = new ArrayList<>(); // Initialize to empty list
+    }
+
+    public DIDDocument(String didId, String initialDIDVersion, String didCreated, String didUpdated,
+            List<PublicKeys> publicKeys, List<String> authentication, List<Services> services,
+            String status, ProofData proof, String txId, long blockNumber) {
+        this.id = didId;
+        this.didVersion = initialDIDVersion;
+        this.didCreated = didCreated;
+        this.didUpdated = didUpdated;
+        this.publicKeys = publicKeys != null ? publicKeys : new ArrayList<>();
+        this.authentication = authentication;
+        this.services = services;
+        this.status = status;
         this.proof = proof;
         this.blockchainTxId = txId;
         this.blockNumber = blockNumber;

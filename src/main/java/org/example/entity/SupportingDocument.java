@@ -9,9 +9,11 @@ import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
 @Setter
-@DataType()
 @AllArgsConstructor
-@JsonPropertyOrder({ "name", "ipfsCid", "fileType" })
+@DataType()
+@JsonPropertyOrder({
+        "name", "ipfsCid", "fileType", "side"
+})
 public class SupportingDocument {
 
     @Property
@@ -22,6 +24,9 @@ public class SupportingDocument {
 
     @Property
     private String fileType;
+
+    @Property
+    private String side;
 
     public SupportingDocument() {}
 }

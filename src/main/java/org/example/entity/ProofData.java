@@ -13,8 +13,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 @Getter
 @Setter
-@DataType()
 @AllArgsConstructor
+@DataType()
 @JsonPropertyOrder({
         "proofType", "created", "creator", "issuerDid", "signatureValue"
 })

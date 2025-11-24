@@ -7,6 +7,7 @@
 
 package org.example.entity;
 
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.Setter;
@@ -15,8 +16,12 @@ import org.hyperledger.fabric.contract.annotation.Property;
 
 @Getter
 @Setter
-@DataType()
 @AllArgsConstructor
+@DataType()
+@JsonPropertyOrder({
+        "id", "timestamp", "userDID", "verifierDID",
+        "authType", "location", "deviceInfo", "result", "challengeHash"
+})
 public class AuthenticationLog {
 
     @Property
