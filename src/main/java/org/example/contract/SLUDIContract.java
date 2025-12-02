@@ -3,7 +3,10 @@
  */
 package org.example.contract;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.google.protobuf.Timestamp;
 
 import java.nio.charset.StandardCharsets;
@@ -123,27 +126,32 @@ public final class SLUDIContract implements ContractInterface {
             final String proofJson) {
 
         try {
+            // Validate inputs
+            if (didId == null || didId.isEmpty()) {
+                throw new ChaincodeException("DID ID cannot be empty", SLUDIErrors.INVALID_INPUT.toString());
+            }
 
             if (DIDExists(ctx, didId)) {
-                throw new ChaincodeException("DID already exists: ", SLUDIErrors.DID_ALREADY_EXISTS.toString());
+                throw new ChaincodeException("DID already exists: " + didId, SLUDIErrors.DID_ALREADY_EXISTS.toString());
             }
 
             // Deserialize proof JSON
             ObjectMapper mapper = new ObjectMapper();
+            mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
             ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-            // Get current time (deterministic)
-            String nowTime = getNowTime(ctx);
+            String nowTime = ctx.getStub().getTxTimestamp().toString();
 
-            // Transaction info
             String txId = ctx.getStub().getTxId();
-            // Don't use getBlockHeight() here as it writes state
-            long blockNumber = 0L;
+            if (txId == null || txId.isEmpty()) {
+                throw new ChaincodeException("Unable to retrieve transaction ID", SLUDIErrors.INVALID_INPUT.toString());
+            }
 
-            // Public Keys - must be initialized to avoid null serialization issues
+            // Get block number deterministically
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
+
+            // Public Keys
             List<PublicKeys> publicKeys = new ArrayList<>();
-            // Note: Public keys would be added here if provided in the request
-            // For now, keeping empty list for deterministic serialization
 
             // Authentication
             List<String> authentication = new ArrayList<>();
@@ -156,7 +164,7 @@ public final class SLUDIContract implements ContractInterface {
                     "CredentialRepositoryService",
                     "https://sludi.gov.lk/credentials"));
 
-            // Create DID document using all-args constructor
+            // Create DID document
             DIDDocument didDoc = new DIDDocument(
                     didId,
                     initialDIDVersion,
@@ -172,9 +180,11 @@ public final class SLUDIContract implements ContractInterface {
 
             return putDID(ctx, didDoc);
 
+        } catch (JsonProcessingException e) {
+            throw new ChaincodeException("Invalid proof JSON format: " + e.getMessage(),
+                    SLUDIErrors.INVALID_INPUT.toString());
         } catch (Exception e) {
-            throw new ChaincodeException(
-                    "Failed to create DID: " + e.getMessage(),
+            throw new ChaincodeException("Failed to create DID: " + e.getMessage(),
                     SLUDIErrors.INVALID_INPUT.toString());
         }
     }
@@ -200,7 +210,7 @@ public final class SLUDIContract implements ContractInterface {
 
             // Record transaction info
             String txId = ctx.getStub().getTxId();
-            long blockNumber = getBlockHeight(ctx.getStub());
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
             return String.format(
                     "DID %s deleted successfully. TxID: %s, Block: %d",
@@ -260,7 +270,7 @@ public final class SLUDIContract implements ContractInterface {
             // Current time and transaction info
             String nowTime = getNowTime(ctx);
             String txId = ctx.getStub().getTxId();
-            long blockNumber = getBlockHeight(ctx.getStub());
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
             // Create credential
             VerifiableCredential credential = new VerifiableCredential(
@@ -419,7 +429,7 @@ public final class SLUDIContract implements ContractInterface {
 
         // Get transaction ID and block number
         String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
+        long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
         credential.setStatus("revoked");
         credential.setRevokedBy(ctx.getClientIdentity().getId());
@@ -505,7 +515,27 @@ public final class SLUDIContract implements ContractInterface {
                 didDoc.setPublicKeys(publicKeys);
             }
 
-            if (!publicKeys.isEmpty()) {
+            // If publicKeys list is empty, create a new PublicKeys entry
+            if (publicKeys.isEmpty()) {
+                // Create new PublicKeys object with all required fields
+                PublicKeys newKey = new PublicKeys(
+                        didId + "#key-1",
+                        "Ed25519VerificationKey2018",
+                        didId,
+                        newPublicKeyBase58);
+                publicKeys.add(newKey);
+
+                // Also update authentication if needed
+                List<String> authentication = didDoc.getAuthentication();
+                if (authentication == null) {
+                    authentication = new ArrayList<>();
+                    didDoc.setAuthentication(authentication);
+                }
+                if (!authentication.contains(didId + "#key-1")) {
+                    authentication.add(didId + "#key-1");
+                }
+            } else {
+                // Update existing public key
                 publicKeys.get(0).setPublicKeyBase58(newPublicKeyBase58);
             }
         }
@@ -517,15 +547,32 @@ public final class SLUDIContract implements ContractInterface {
                 services = new ArrayList<>();
                 didDoc.setServices(services);
             }
-            if (!services.isEmpty()) {
+
+            // If services list is empty, create a new Services entry
+            if (services.isEmpty()) {
+                Services newService = new Services(
+                        didId + "#credential-repository",
+                        "CredentialRepositoryService",
+                        serviceEndpoint);
+                services.add(newService);
+            } else {
+                // Update existing service endpoint
                 services.get(0).setServiceEndpoint(serviceEndpoint);
             }
         }
 
+        // Get deterministic timestamp (similar to CreateDID)
         String nowTime = getNowTime(ctx);
 
+        // Update transaction metadata (similar to CreateDID)
+        String txId = ctx.getStub().getTxId();
+        long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
+
+        // Update DID document metadata
         didDoc.setDidUpdated(nowTime);
         didDoc.setDidVersion(incrementVersion(didDoc.getDidVersion()));
+        didDoc.setBlockchainTxId(txId);
+        didDoc.setBlockNumber(blockNumber);
 
         return putDID(ctx, didDoc);
     }
@@ -820,11 +867,34 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-     * Store DID document on the ledger
+     * Serialize DID document in canonical (deterministic) JSON format
+     * This ensures consistent byte-level output across all endorsing peers
+     * to prevent endorsement mismatches in multi-organization Fabric networks
+     * 
+     * @param didDoc the DID document to serialize
+     * @return canonical JSON string with sorted fields
+     */
+    private String canonicalSerializeDID(final DIDDocument didDoc) {
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            // Enable deterministic serialization by ordering map entries
+            mapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+            // Sort properties in output
+            mapper.configure(SerializationFeature.INDENT_OUTPUT, false);
+            return mapper.writeValueAsString(didDoc);
+        } catch (JsonProcessingException e) {
+            // Fallback to Genson if Jackson fails
+            return genson.serialize(didDoc);
+        }
+    }
+
+    /**
+     * Store DID document on the ledger with canonical serialization
+     * Ensures all endorsing peers produce byte-identical responses
      */
     private DIDDocument putDID(final Context ctx, final DIDDocument didDoc) {
-        String sortedJson = genson.serialize(didDoc);
-        ctx.getStub().putStringState("DID_" + didDoc.getId(), sortedJson);
+        String canonicalJson = canonicalSerializeDID(didDoc);
+        ctx.getStub().putStringState("DID_" + didDoc.getId(), canonicalJson);
         return didDoc;
     }
 

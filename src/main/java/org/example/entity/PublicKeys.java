@@ -16,7 +16,7 @@ import org.hyperledger.fabric.contract.annotation.Property;
 @AllArgsConstructor
 @DataType()
 @JsonPropertyOrder({
-        "id", "type", "controller"
+        "id", "type", "controller", "publicKeyBase58"
 })
 public class PublicKeys {
 
