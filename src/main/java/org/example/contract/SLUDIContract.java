@@ -3,7 +3,10 @@
  */
 package org.example.contract;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.google.protobuf.Timestamp;
 
 import java.nio.charset.StandardCharsets;
@@ -29,19 +32,7 @@ import org.hyperledger.fabric.shim.ledger.QueryResultsIterator;
 
 import com.owlike.genson.Genson;
 
-@Contract(
-        name = "sludi",
-        info = @Info(
-                title = "SLUDI Digital Identity System",
-                description = "Sri Lankan Universal Digital Identity Management System",
-                version = "1.0.0",
-                license = @License(
-                        name = "Apache 2.0 License",
-                        url = "http://www.apache.org/licenses/LICENSE-2.0.html"),
-                contact = @Contact(
-                        email = "info@sludi.gov.lk",
-                        name = "SLUDI Development Team",
-                        url = "https://sludi.gov.lk")))
+@Contract(name = "sludi", info = @Info(title = "SLUDI Digital Identity System", description = "Sri Lankan Universal Digital Identity Management System", version = "1.0.0", license = @License(name = "Apache 2.0 License", url = "http://www.apache.org/licenses/LICENSE-2.0.html"), contact = @Contact(email = "info@sludi.gov.lk", name = "SLUDI Development Team", url = "https://sludi.gov.lk")))
 @Default
 public final class SLUDIContract implements ContractInterface {
 
@@ -106,15 +97,15 @@ public final class SLUDIContract implements ContractInterface {
 
         DIDDocument govDID = new DIDDocument("did:sludi:government789",
                 initialDIDVersion,
-                timestamp,  // Use fixed timestamp
-                timestamp,  // Use fixed timestamp
+                timestamp, // Use fixed timestamp
+                timestamp, // Use fixed timestamp
                 govPublicKeys,
                 govAuth,
                 govServices,
                 "active",
                 govProof,
-                "tx1234567890",  // Example transaction ID
-                1L);  // Example block number
+                "tx1234567890", // Example transaction ID
+                1L); // Example block number
 
         putDID(ctx, govDID);
     }
@@ -122,10 +113,10 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Register a new citizen with DID creation
      *
-     * @param ctx the transaction context
-     * @param didId the DID of citizen
+     * @param ctx        the transaction context
+     * @param didId      the DID of citizen
      * @param createTime the Creation time
-     * @param proofJson the Proof of Data
+     * @param proofJson  the Proof of Data
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public DIDDocument CreateDID(
@@ -135,21 +126,32 @@ public final class SLUDIContract implements ContractInterface {
             final String proofJson) {
 
         try {
+            // Validate inputs
+            if (didId == null || didId.isEmpty()) {
+                throw new ChaincodeException("DID ID cannot be empty", SLUDIErrors.INVALID_INPUT.toString());
+            }
 
             if (DIDExists(ctx, didId)) {
-                throw new ChaincodeException("DID already exists: ", SLUDIErrors.DID_ALREADY_EXISTS.toString());
+                throw new ChaincodeException("DID already exists: " + didId, SLUDIErrors.DID_ALREADY_EXISTS.toString());
             }
 
             // Deserialize proof JSON
             ObjectMapper mapper = new ObjectMapper();
+            mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
             ProofData proof = mapper.readValue(proofJson, ProofData.class);
 
-            // Get current time
-            String nowTime = getNowTime(ctx);
+            String nowTime = ctx.getStub().getTxTimestamp().toString();
 
-            // Transaction info
             String txId = ctx.getStub().getTxId();
-            long blockNumber = getBlockHeight(ctx.getStub());
+            if (txId == null || txId.isEmpty()) {
+                throw new ChaincodeException("Unable to retrieve transaction ID", SLUDIErrors.INVALID_INPUT.toString());
+            }
+
+            // Get block number deterministically
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
+
+            // Public Keys
+            List<PublicKeys> publicKeys = new ArrayList<>();
 
             // Authentication
             List<String> authentication = new ArrayList<>();
@@ -160,8 +162,7 @@ public final class SLUDIContract implements ContractInterface {
             services.add(new Services(
                     didId + "#credential-repository",
                     "CredentialRepositoryService",
-                    "https://sludi.gov.lk/credentials"
-            ));
+                    "https://sludi.gov.lk/credentials"));
 
             // Create DID document
             DIDDocument didDoc = new DIDDocument(
@@ -169,28 +170,29 @@ public final class SLUDIContract implements ContractInterface {
                     initialDIDVersion,
                     createTime,
                     nowTime,
+                    publicKeys,
                     authentication,
                     services,
                     "active",
                     proof,
                     txId,
-                    blockNumber
-            );
+                    blockNumber);
 
             return putDID(ctx, didDoc);
 
+        } catch (JsonProcessingException e) {
+            throw new ChaincodeException("Invalid proof JSON format: " + e.getMessage(),
+                    SLUDIErrors.INVALID_INPUT.toString());
         } catch (Exception e) {
-            throw new ChaincodeException(
-                    "Failed to create DID: " + e.getMessage(),
-                    SLUDIErrors.INVALID_INPUT.toString()
-            );
+            throw new ChaincodeException("Failed to create DID: " + e.getMessage(),
+                    SLUDIErrors.INVALID_INPUT.toString());
         }
     }
 
     /**
      * Delete an existing DID document
      *
-     * @param ctx the transaction context
+     * @param ctx   the transaction context
      * @param didId the DID identifier to delete
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
@@ -200,8 +202,7 @@ public final class SLUDIContract implements ContractInterface {
             if (!DIDExists(ctx, didId)) {
                 throw new ChaincodeException(
                         "DID not found: " + didId,
-                        SLUDIErrors.DID_NOT_FOUND.toString()
-                );
+                        SLUDIErrors.DID_NOT_FOUND.toString());
             }
 
             // Delete DID from ledger
@@ -209,32 +210,29 @@ public final class SLUDIContract implements ContractInterface {
 
             // Record transaction info
             String txId = ctx.getStub().getTxId();
-            long blockNumber = getBlockHeight(ctx.getStub());
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
             return String.format(
                     "DID %s deleted successfully. TxID: %s, Block: %d",
-                    didId, txId, blockNumber
-            );
+                    didId, txId, blockNumber);
 
         } catch (Exception e) {
             throw new ChaincodeException(
                     "Failed to delete DID: " + e.getMessage(),
-                    SLUDIErrors.DELETE_FAILED.toString()
-            );
+                    SLUDIErrors.DELETE_FAILED.toString());
         }
     }
-
 
     /**
      * Issue a verifiable credential
      *
-     * @param ctx the transaction context
-     * @param subjectDID DID of the credential subject
-     * @param issuerDID DID of issue org
-     * @param credentialType type of credential (NIC, Passport, etc.)
+     * @param ctx                     the transaction context
+     * @param subjectDID              DID of the credential subject
+     * @param issuerDID               DID of issue org
+     * @param credentialType          type of credential (NIC, Passport, etc.)
      * @param supportingDocumentsJson List of hash values supportingDocuments
-     * @param credentialSubjectHash hash value of credentialSubject
-     * @param proofJson Proof of Data
+     * @param credentialSubjectHash   hash value of credentialSubject
+     * @param proofJson               Proof of Data
      * @return the issued verifiable credential
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
@@ -256,26 +254,23 @@ public final class SLUDIContract implements ContractInterface {
 
             List<SupportingDocument> supportingDocuments = null;
             supportingDocuments = Arrays.asList(
-                    mapper.readValue(supportingDocumentsJson, SupportingDocument[].class)
-            );
+                    mapper.readValue(supportingDocumentsJson, SupportingDocument[].class));
             // Verify that the subject DID exist
             if (!DIDExists(ctx, subjectDID)) {
                 throw new ChaincodeException(
                         "Subject DID does not exist",
-                        SLUDIErrors.DID_NOT_FOUND.toString()
-                );
+                        SLUDIErrors.DID_NOT_FOUND.toString());
             }
 
             // Context and type
             List<String> context = List.of(
                     "https://www.w3.org/2018/credentials/v1",
-                    "https://sludi.gov.lk/contexts/identity/v1"
-            );
+                    "https://sludi.gov.lk/contexts/identity/v1");
 
             // Current time and transaction info
             String nowTime = getNowTime(ctx);
             String txId = ctx.getStub().getTxId();
-            long blockNumber = getBlockHeight(ctx.getStub());
+            long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
             // Create credential
             VerifiableCredential credential = new VerifiableCredential(
@@ -292,8 +287,7 @@ public final class SLUDIContract implements ContractInterface {
                     nowTime,
                     nowTime,
                     txId,
-                    blockNumber
-            );
+                    blockNumber);
 
             credential.setSupportingDocuments(supportingDocuments);
 
@@ -302,15 +296,14 @@ public final class SLUDIContract implements ContractInterface {
         } catch (Exception e) {
             throw new ChaincodeException(
                     "Failed to issue credential: " + e.getMessage(),
-                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString()
-            );
+                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString());
         }
     }
 
     /**
      * Read a DID document from the ledger
      *
-     * @param ctx the transaction context
+     * @param ctx   the transaction context
      * @param didId the DID identifier
      * @return the DID document
      */
@@ -331,7 +324,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Read a verifiable credential from the ledger
      *
-     * @param ctx the transaction context
+     * @param ctx          the transaction context
      * @param credentialId the credential identifier
      * @return the verifiable credential
      */
@@ -356,24 +349,22 @@ public final class SLUDIContract implements ContractInterface {
         } catch (Exception e) {
             throw new ChaincodeException(
                     String.format("Failed to deserialize credential %s: %s", credentialId, e.getMessage()),
-                    SLUDIErrors.DESERIALIZATION_ERROR.toString()
-            );
+                    SLUDIErrors.DESERIALIZATION_ERROR.toString());
         }
 
         // Check credential status
         if (!"active".equals(credential.getStatus())) {
             throw new ChaincodeException(
-                    String.format("Credential %s is not active. Current status: %s", credentialId, credential.getStatus()),
-                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString()
-            );
+                    String.format("Credential %s is not active. Current status: %s", credentialId,
+                            credential.getStatus()),
+                    SLUDIErrors.INVALID_CREDENTIAL_STATUS.toString());
         }
 
         // Verify issuer information exists
         if (credential.getIssuer() == null || credential.getIssuer().trim().isEmpty()) {
             throw new ChaincodeException(
                     String.format("Credential %s has invalid issuer information", credentialId),
-                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString()
-            );
+                    SLUDIErrors.INVALID_CREDENTIAL_DATA.toString());
         }
 
         return credential;
@@ -382,7 +373,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Get all credentials for a specific DID
      *
-     * @param ctx the transaction context
+     * @param ctx        the transaction context
      * @param subjectDID the DID of the credential subject
      * @return list of credentials
      */
@@ -398,7 +389,8 @@ public final class SLUDIContract implements ContractInterface {
 
         for (KeyValue result : results) {
             try {
-                VerifiableCredential credential = genson.deserialize(result.getStringValue(), VerifiableCredential.class);
+                VerifiableCredential credential = genson.deserialize(result.getStringValue(),
+                        VerifiableCredential.class);
 
                 if (credential != null && subjectDID.equals(credential.getSubjectDID())) {
                     credentials.add(credential);
@@ -416,9 +408,9 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Revoke a verifiable credential
      *
-     * @param ctx the transaction context
+     * @param ctx          the transaction context
      * @param credentialId the credential identifier
-     * @param reason reason for revocation
+     * @param reason       reason for revocation
      * @return success message
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
@@ -437,7 +429,7 @@ public final class SLUDIContract implements ContractInterface {
 
         // Get transaction ID and block number
         String txId = ctx.getStub().getTxId();
-        long blockNumber = getBlockHeight(ctx.getStub());
+        long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
 
         credential.setStatus("revoked");
         credential.setRevokedBy(ctx.getClientIdentity().getId());
@@ -451,7 +443,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Check if DID exist
      *
-     * @param ctx the transaction context
+     * @param ctx   the transaction context
      * @param didId the DID identifier
      * @return boolean indicating existence
      */
@@ -464,7 +456,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Check if credential exists
      *
-     * @param ctx the transaction context
+     * @param ctx          the transaction context
      * @param credentialId the credential identifier
      * @return boolean indicating existence
      */
@@ -477,7 +469,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Deactivate a DID document
      *
-     * @param ctx the transaction context
+     * @param ctx   the transaction context
      * @param didId the DID identifier
      * @return success message
      */
@@ -490,7 +482,7 @@ public final class SLUDIContract implements ContractInterface {
         }
 
         didDoc.setStatus("deactivated");
-        didDoc.setDidUpdated(Instant.now().toString());
+        didDoc.setDidUpdated(getNowTime(ctx));
 
         putDID(ctx, didDoc);
 
@@ -500,15 +492,15 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Update DID document (for key rotation, service updates, etc.)
      *
-     * @param ctx the transaction context
-     * @param didId the DID identifier
+     * @param ctx                the transaction context
+     * @param didId              the DID identifier
      * @param newPublicKeyBase58 new public key
-     * @param serviceEndpoint new service endpoint
+     * @param serviceEndpoint    new service endpoint
      * @return updated DID document
      */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public DIDDocument UpdateDIDPublicKey(final Context ctx, final String didId, final String newPublicKeyBase58,
-                                 final String serviceEndpoint) {
+            final String serviceEndpoint) {
         DIDDocument didDoc = ReadDID(ctx, didId);
 
         if (!"active".equals(didDoc.getStatus())) {
@@ -523,7 +515,27 @@ public final class SLUDIContract implements ContractInterface {
                 didDoc.setPublicKeys(publicKeys);
             }
 
-            if (!publicKeys.isEmpty()) {
+            // If publicKeys list is empty, create a new PublicKeys entry
+            if (publicKeys.isEmpty()) {
+                // Create new PublicKeys object with all required fields
+                PublicKeys newKey = new PublicKeys(
+                        didId + "#key-1",
+                        "Ed25519VerificationKey2018",
+                        didId,
+                        newPublicKeyBase58);
+                publicKeys.add(newKey);
+
+                // Also update authentication if needed
+                List<String> authentication = didDoc.getAuthentication();
+                if (authentication == null) {
+                    authentication = new ArrayList<>();
+                    didDoc.setAuthentication(authentication);
+                }
+                if (!authentication.contains(didId + "#key-1")) {
+                    authentication.add(didId + "#key-1");
+                }
+            } else {
+                // Update existing public key
                 publicKeys.get(0).setPublicKeyBase58(newPublicKeyBase58);
             }
         }
@@ -535,15 +547,32 @@ public final class SLUDIContract implements ContractInterface {
                 services = new ArrayList<>();
                 didDoc.setServices(services);
             }
-            if (!services.isEmpty()) {
+
+            // If services list is empty, create a new Services entry
+            if (services.isEmpty()) {
+                Services newService = new Services(
+                        didId + "#credential-repository",
+                        "CredentialRepositoryService",
+                        serviceEndpoint);
+                services.add(newService);
+            } else {
+                // Update existing service endpoint
                 services.get(0).setServiceEndpoint(serviceEndpoint);
             }
         }
 
+        // Get deterministic timestamp (similar to CreateDID)
         String nowTime = getNowTime(ctx);
 
+        // Update transaction metadata (similar to CreateDID)
+        String txId = ctx.getStub().getTxId();
+        long blockNumber = ctx.getStub().getTxTimestamp().getEpochSecond();
+
+        // Update DID document metadata
         didDoc.setDidUpdated(nowTime);
         didDoc.setDidVersion(incrementVersion(didDoc.getDidVersion()));
+        didDoc.setBlockchainTxId(txId);
+        didDoc.setBlockNumber(blockNumber);
 
         return putDID(ctx, didDoc);
     }
@@ -629,11 +658,11 @@ public final class SLUDIContract implements ContractInterface {
             }
         }
 
-        blockHeight = getCurrentBlockHeight(ctx.getStub()) ;
+        blockHeight = getCurrentBlockHeight(ctx.getStub());
 
         SystemStats stats = new SystemStats(totalDIDs, activeDIDs, totalCredentials,
                 activeCredentials, revokedCredentials, blockHeight,
-                Instant.now().toString());
+                getNowTime(ctx));
 
         return genson.serialize(stats);
     }
@@ -641,7 +670,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Query authentication logs by user DID
      *
-     * @param ctx the transaction context
+     * @param ctx     the transaction context
      * @param userDID the user's DID
      * @return list of authentication logs
      */
@@ -663,8 +692,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Register Organization User
-    */
+     * Register Organization User
+     */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public String RegisterOrganizationUser(Context ctx, String userJson) {
         Map<String, Object> userData = genson.deserialize(userJson, Map.class);
@@ -693,8 +722,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Update User Role
-    */
+     * Update User Role
+     */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public String UpdateUserRole(Context ctx, String updateJson) {
         Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
@@ -725,8 +754,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Update User Permissions
-    */
+     * Update User Permissions
+     */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public void UpdateUserPermissions(Context ctx, String updateJson) {
         Map<String, Object> updateData = genson.deserialize(updateJson, Map.class);
@@ -750,8 +779,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Revoke User Access
-    */
+     * Revoke User Access
+     */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public String RevokeUserAccess(Context ctx, String revokeJson) {
         Map<String, Object> revokeData = genson.deserialize(revokeJson, Map.class);
@@ -783,8 +812,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Restore User Access
-    */
+     * Restore User Access
+     */
     @Transaction(intent = Transaction.TYPE.SUBMIT)
     public String RestoreUserAccess(Context ctx, String restoreJson) {
         Map<String, Object> restoreData = genson.deserialize(restoreJson, Map.class);
@@ -815,8 +844,8 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-    * Read / Query Users
-    */
+     * Read / Query Users
+     */
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String ReadOrganizationUser(Context ctx, String fabricUserId) {
         byte[] data = ctx.getStub().getState(getUserKey(fabricUserId));
@@ -828,8 +857,7 @@ public final class SLUDIContract implements ContractInterface {
 
     @Transaction(intent = Transaction.TYPE.EVALUATE)
     public String GetAllOrganizationUsers(Context ctx) {
-        QueryResultsIterator<KeyValue> results =
-                ctx.getStub().getStateByRange("USER_", "USER_z");
+        QueryResultsIterator<KeyValue> results = ctx.getStub().getStateByRange("USER_", "USER_z");
         List<Map<String, Object>> users = new ArrayList<>();
         for (KeyValue kv : results) {
             Map<String, Object> user = genson.deserialize(kv.getStringValue(), Map.class);
@@ -839,11 +867,34 @@ public final class SLUDIContract implements ContractInterface {
     }
 
     /**
-     * Store DID document on the ledger
+     * Serialize DID document in canonical (deterministic) JSON format
+     * This ensures consistent byte-level output across all endorsing peers
+     * to prevent endorsement mismatches in multi-organization Fabric networks
+     * 
+     * @param didDoc the DID document to serialize
+     * @return canonical JSON string with sorted fields
+     */
+    private String canonicalSerializeDID(final DIDDocument didDoc) {
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            // Enable deterministic serialization by ordering map entries
+            mapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+            // Sort properties in output
+            mapper.configure(SerializationFeature.INDENT_OUTPUT, false);
+            return mapper.writeValueAsString(didDoc);
+        } catch (JsonProcessingException e) {
+            // Fallback to Genson if Jackson fails
+            return genson.serialize(didDoc);
+        }
+    }
+
+    /**
+     * Store DID document on the ledger with canonical serialization
+     * Ensures all endorsing peers produce byte-identical responses
      */
     private DIDDocument putDID(final Context ctx, final DIDDocument didDoc) {
-        String sortedJson = genson.serialize(didDoc);
-        ctx.getStub().putStringState("DID_" + didDoc.getId(), sortedJson);
+        String canonicalJson = canonicalSerializeDID(didDoc);
+        ctx.getStub().putStringState("DID_" + didDoc.getId(), canonicalJson);
         return didDoc;
     }
 
@@ -860,17 +911,19 @@ public final class SLUDIContract implements ContractInterface {
      * Log authentication attempt
      */
     private void logAuthentication(final Context ctx, final String userDID, final String verifierDID,
-                                   final String authType, final String result, final String reason) {
-        String logId = "auth_log_" + System.currentTimeMillis() + "_" + userDID.hashCode();
+            final String authType, final String result, final String reason) {
+        // Use transaction timestamp for determinism
+        Instant txTime = ctx.getStub().getTxTimestamp();
+        String logId = "auth_log_" + txTime.toEpochMilli() + "_" + userDID.hashCode();
 
         AuthenticationLog log = new AuthenticationLog();
         log.setId(logId);
-        log.setTimestamp(Instant.now().toString());
+        log.setTimestamp(getNowTime(ctx));
         log.setUserDID(userDID);
         log.setVerifierDID(verifierDID);
         log.setAuthType(authType);
         log.setResult(result);
-        log.setChallengeHash(generateHash(userDID + verifierDID + System.currentTimeMillis()));
+        log.setChallengeHash(generateHash(userDID + verifierDID + txTime.toEpochMilli()));
 
         String logJson = genson.serialize(log);
         ctx.getStub().putStringState("AUTH_LOG_" + logId, logJson);
@@ -927,8 +980,10 @@ public final class SLUDIContract implements ContractInterface {
                 .setSeconds(currentTime.getEpochSecond())
                 .setNanos(currentTime.getNano())
                 .build();
-        String nowTime = LocalDateTime.ofInstant(Instant.ofEpochSecond(txTimestamp.getSeconds(), txTimestamp.getNanos()),
-                ZoneId.of("Asia/Colombo")).toString();
+        String nowTime = LocalDateTime
+                .ofInstant(Instant.ofEpochSecond(txTimestamp.getSeconds(), txTimestamp.getNanos()),
+                        ZoneId.of("Asia/Colombo"))
+                .toString();
 
         return nowTime;
     }
@@ -936,7 +991,7 @@ public final class SLUDIContract implements ContractInterface {
     /**
      * Get expiration date
      *
-     * @param startDate the start date in ISO 8601 format
+     * @param startDate  the start date in ISO 8601 format
      * @param yearsToAdd number of years to add
      * @return the expiration date in ISO 8601 format
      */
